@@ -90,6 +90,20 @@ The player guide, also at [longshot.magicbean.dev](https://longshot.magicbean.de
 
 What is being worked on now: the [open issues](https://git.magicbean.dev/MagicBeanDev/Longshot/issues).
 
+## Memory (D3D12)
+
+The D3D12 renderer's committed RAM in gameplay is **~8.2 GB**: ~5.4 GB is the game's own data (its heap of
+models/audio/shaders/runtime plus the GPU buffers), and ~2.8 GB is host/renderer/driver overhead. To lower it:
+
+- `output_res=640x360` saves ~95 MB, `shadow_resolution=2` (High) ~100 MB, `fog_volumetric_off=1` 0 — about
+  **150–200 MB** in all;
+- the game's **~5.4 GB is the floor**: the models are BFRES 10.x (no writer exists to decimate them), the
+  textures and terrain GI live in VRAM, and the probes are already streamed — so 5 GB of committed RAM is below
+  the game's own data and is not reachable by settings or asset tools.
+
+The measurement instruments behind these numbers live on `exp/sead-discard` (`HOS_HEAP_FREE_LOG=1`,
+`HOS_HEAP_BLOCK_MB`, the ROMFS and allocation logs), all off by default.
+
 ## Help
 
 - [Common problems](docs/user/common-issues.md): what you see, and what to do about it.
