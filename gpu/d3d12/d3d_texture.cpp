@@ -925,7 +925,7 @@ struct KeyHash {
 // for one. What the textures let go leave free inside the heaps the driver still counts: tex_compact gives it back, moving the
 // textures of the emptiest heap into the others. RX_D3D12_TEX_HEAPS=0: a committed resource each, as before
 // (tests/test_d3d12_tex_heaps.py)
-constexpr uint64_t kTexHeapBytes = 64ull << 20, kTexPlacedMax = 8ull << 20;
+constexpr uint64_t kTexHeapBytes = 32ull << 20, kTexPlacedMax = 8ull << 20;   // (heap halved: 64 -> 32 MB; the <=8 MB textures still fit, just more heaps)
 struct TexRanges {                       // (a heap's books)
     std::map<uint64_t, uint64_t> free;   // (offset: bytes; none touches another)
     uint64_t used = 0;                   // (kTexHeapBytes less the free: the textures' ranges, and those let go not back yet)
