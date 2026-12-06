@@ -56,6 +56,12 @@ inline bool frag_nan_guard = false;
 // the colour pass is then rejected in spots: holes showing the bright sky, blown up by bloom (the glowing flowers).
 // On for every card but NVIDIA (vk_coopmat.cpp); position_invariant=Off turns it off. From NX2navi patch 0007.
 inline bool position_invariant = false;
+// (longshot) A pixel shader's own depth (FragCoord.z, EmitGetAttribute's PositionZ) read this many floats nearer, in one
+// that does not write depth; 0 reads it as the GPU gives it. On Intel's GPUs under Direct3D 12 a pixel shader's
+// SV_Position.z is, at some pixels, one float past the depth the depth test stored for the same triangle, and a shader
+// that discards what lies past a depth pass of its own geometry dropped those pixels (the ground fog drawn in dashes).
+// Set by the Direct3D 12 back end alone (gpu/d3d12/d3d_shader.cpp frag_z_nudge_for: 1 on Intel's GPUs; docs/d3d12.md 8.6)
+inline uint32_t frag_z_nudge = 0;
 // (longshot) An out-of-bounds texel fetch answers zero, as NVIDIA's GPUs answer it (measured on an RTX 3090), rather than
 // whatever the host's does (EmitImageFetch). Vulkan leaves it undefined without robustImageAccess; on AMD the ground fog's
 // off-screen depth reads drew a pale box at the screen's edges. Every card but NVIDIA (gpu/vk/device_policy.h); fetch_bounds
@@ -78,6 +84,12 @@ inline bool mesh_fallback_strict_fmul = false;
 // compiler did not finish in minutes, and every compute pipeline queued behind it on Intel's one build thread waited:
 // mesh-drawn rocks and doors white, the forest grey. In a loop: 12 s. On for Intel's Mesa driver (vk_coopmat.cpp); RX_VK_GM_LOOP=0 or 1
 inline bool global_table_loop = false;
+// (longshot) A stage's single storage buffers declared as one descriptor array (one per typed view, at the first one's binding:
+// the registers stay as they were), so that the search over them for a global access (DefineGlobalMemoryFunctions) is a loop the
+// driver is asked not to unroll, as global_table_loop's over a table, not one test a buffer written out at every access. Only
+// where every single comes before every table (StorageArrayMode). Set by the Direct3D 12 back end alone
+// (gpu/d3d12/d3d_shader.cpp translator_init, RX_D3D12_SSBO_LOOP)
+inline bool storage_search_loop = false;
 // (longshot) The mesh fallback's task and mesh stages read global memory through the guest page table alone, the way the console's
 // GPU reads it, not by searching the program's storage buffers (DefineGlobalMemoryFunctions). The search is the cost there: on an
 // Iris Xe the fallback's colour mesh stages are held to 32 lanes at the register file's limit, and each of their global loads,

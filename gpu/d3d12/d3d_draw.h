@@ -1,0 +1,72 @@
+// (longshot) The Direct3D 12 back end's draws and dispatches (d3d_draw.cpp, docs/d3d12.md section 4): what the replay asks of
+// them. Everything here runs under replay_mu, on the open command list.
+#pragma once
+
+#include "d3d_internal.h"
+
+namespace d3d {
+
+/// A draw as the op stream gives it (NOP_DRAW, NOP_DRAW_IDX)
+struct DrawArgs {
+    int prim = 0;          // NVNdrawPrimitive
+    bool indexed = false;
+    int itype = 0;         // NVNindexType: 0 u8, 1 u16, 2 u32
+    int first = 0, count = 0;
+    int base_vertex = 0, base_instance = 0, instances = 1;
+    uint64_t ibuf = 0;     // the index buffer's GPU address
+};
+
+/// A mesh draw as the op stream gives it (NOP_DRAW_MESH, nvn_p_draw_mesh). kind 0: direct, x the first task workgroup and y the
+/// count; 1: indirect, {count, first} at `indirect`, which a GPU pass may write; 2: the same with a draw count at count_addr
+struct MeshArgs {
+    int kind = 0;
+    int x = 0, y = 0, z = 0, max = 0, stride = 0;
+    uint64_t indirect = 0, count_addr = 0;
+};
+
+/// The draw for the bound state into the bound targets; false when it is left out (the caller counts it)
+bool draw(const State& s, const Attachment color[8], const Attachment& depth, const DrawArgs& a);
+/// A mesh draw of the bound mesh program (Eden's compute fallback: its task and mesh stages as compute dispatches, their records
+/// drawn by a vertex stage made for them); false when it is left out
+bool draw_mesh(const State& s, const Attachment color[8], const Attachment& depth, const MeshArgs& m);
+/// A dispatch of the bound compute program (s.grid holds its group counts); false when left out
+bool dispatch(const State& s);
+/// A dispatch whose group counts the GPU reads at addr (NOP_DISPATCH_INDIRECT): from the pool opened in place there, so what an
+/// earlier pass wrote is what it takes. false: left out (the arguments are not in a pool opened in place)
+bool dispatch_indirect(const State& s, uint64_t addr);
+/// The colour types a draw into these targets writes with (the fragment stage's outputs' types: a program's key holds them)
+void colour_types(const Attachment color[8], const Attachment& depth, uint8_t types[8]);
+/// The colour types of the draws after a NOP_SET_RT the replay has not reached (colour_types', no target or view made)
+void colour_types_ahead(const nvn_p_set_rt& rt, uint8_t types[8]);
+/// (replay_mu; d3d_replay.cpp translate_ahead) The program a draw (a mesh draw's too) or a dispatch further on asks for with the
+/// state s the replay will have there, its translation started now when it is not made (its front end here, its back half on a
+/// worker), as the replay's draw would. Not null: it is being translated
+const void* program_ahead(const State& s, bool compute, const uint8_t types[8]);
+/// NOP_BARRIER: the GPU's work before it done with its writes before the work after it starts
+void barrier();
+bool draw_log_on();   // (RX_D3D12_LOG_DRAWS: the frame being logged is recorded now)
+/// (d3d_present.cpp, each present) RX_D3D12_LOG_DRAWS_BUSY=<draws>: the draw log takes the frame five presents after the first one
+/// that recorded that many draws
+void draw_log_present(int64_t number, int64_t frame_draws);
+void draws_frame_end();   // (at each present: the bounce's homes age)
+/// (replay_mu, at each present, no list open) The pipeline store's graphics pipelines made again from their shaders, in place
+/// of the ones its blobs made; those are let go once the GPU is past the work that drew with them (docs/d3d12.md section 3.7)
+void pipes_remade(int64_t present);
+/// (replay_mu) the op stream writes [dst, dst + n) from the CPU (a clear, a copy, a uniform update): the open list's uniform
+/// copies over it are not given again
+void homes_stream_write(uint64_t dst, uint64_t n, const char* what);
+/// (any thread: the retirer, once it wrote) a buffer copy, a clear or an event word written to guest memory [dst, dst + n) once
+/// the GPU passed the work before it: the open list's uniform copies over it are not given again
+void cbuf_retired_write(uint64_t dst, uint64_t n);
+/// The present the draw log's frame follows; -1 while there is none
+int64_t draw_log_frame();
+/// (d3d_present.cpp, the logged frame's present) what to log once the GPU ran the frame: its indirect mesh draws' arguments as
+/// the GPU left them in guest memory (null: none)
+std::function<void()> draw_log_after();
+/// (frame_info, the log) draws made, and those left out by why
+void draw_stats(int64_t* drawn, int64_t* no_program, int64_t* no_pipeline, int64_t* other);
+/// (replay_mu: the FPS counter's Dev lines, d3d_menu.cpp, in the present) the passes so far (draws into other targets than the
+/// draw before's) and the mesh draws drawn, both routes
+void draw_counts(int64_t* passes, int64_t* mesh);
+
+}  // namespace d3d

@@ -651,6 +651,14 @@ EmitContext::EmitContext(const Profile& profile_, const RuntimeInfo& runtime_inf
 
 EmitContext::~EmitContext() = default;
 
+namespace {
+thread_local const char* group_f32_verdict{};   // (GroupF32Verdict: the stage this thread emitted last)
+} // Anonymous namespace
+
+const char* GroupF32Verdict() {
+    return group_f32_verdict;
+}
+
 Id EmitContext::Def(const IR::Value& value) {
     if (!value.IsImmediate()) {
         return value.InstRecursive()->Definition<Id>();
@@ -2433,8 +2441,10 @@ void EmitContext::DefineInputs(const IR::Program& program) {
     if (loads[IR::Attribute::FrontFace]) {
         front_face = DefineInput(*this, U1, true, spv::BuiltIn::FrontFacing);
     }
-    if (loads[IR::Attribute::PointSpriteS] || loads[IR::Attribute::PointSpriteT] ||
-        (stage == Stage::Fragment && runtime_info.point_coord_generics.any())) {
+    if (profile.has_no_point_coord) {
+        // (longshot) none to declare: EmitGetAttribute reads the pixel's centre
+    } else if (loads[IR::Attribute::PointSpriteS] || loads[IR::Attribute::PointSpriteT] ||
+               (stage == Stage::Fragment && runtime_info.point_coord_generics.any())) {
         point_coord = DefineInput(*this, F32[2], true, spv::BuiltIn::PointCoord);
     }
     if (loads[IR::Attribute::TessellationEvaluationPointU] ||
