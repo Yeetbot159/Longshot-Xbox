@@ -93,11 +93,12 @@ void heap_free_hook_install(void) {
     }
     uint8_t saved[8];
     memcpy(saved, fn, 8);
-    uint8_t *const tr = (uint8_t *)VirtualAlloc(NULL, 32, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+    uint8_t *const tr = (uint8_t *)VirtualAlloc(NULL, 64, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
     if (!tr) return;
     memcpy(tr, saved, 8);
-    tr[8] = 0xE9;                                /* jmp rel32 back to fn + 8 */
-    *(int32_t *)(tr + 9) = (int32_t)((fn + 8) - (tr + 13));
+    tr[8] = 0x48; tr[9] = 0xB8;                 /* movabs $imm64, %rax (a rel32 can't reach far VirtualAlloc'd memory) */
+    *(uint64_t *)(tr + 10) = (uint64_t)(uintptr_t)(fn + 8);
+    tr[18] = 0xFF; tr[19] = 0xE0;               /* jmp *%rax */
     g_heap_free_trampoline = (void (*)(void))(void *)tr;
     DWORD old;
     VirtualProtect(fn, 8, PAGE_EXECUTE_READWRITE, &old);
