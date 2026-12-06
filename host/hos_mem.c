@@ -557,34 +557,8 @@ static void pages_report_locked(void) {
     if (mapped_bytes / step != mapped_logged / step) {
         mapped_logged = mapped_bytes;
         /* The freed span's size, from the game's two-level lookup: Span+8 -> *(A64_MEM+field1) -> +0x18. */
-        uint64_t free_size = 0;
-        static uint64_t dbg_field1, dbg_entry, dbg_ok;
-        {
-            /* the Span structure is in host memory (~1.8 TB malloc); its field1 is a guest address whose page-table
-               entry holds the size (the game's two-level lookup). */
-            const uint64_t span_host = g_heap_free_span;
-            if (span_host) {
-                const uint64_t field1 = *(uint64_t *)(uintptr_t)(span_host + 8);
-                dbg_field1 = field1;
-                if (field1 < HOS_GUEST_SPACE) {
-                    MEMORY_BASIC_INFORMATION mbi;
-                    if (VirtualQuery(GP(field1), &mbi, sizeof mbi) && mbi.State == MEM_COMMIT) {
-                        const uint64_t entry = G64(field1);
-                        dbg_entry = entry;
-                        if (entry < HOS_GUEST_SPACE && VirtualQuery(GP(entry + 0x18), &mbi, sizeof mbi) &&
-                            mbi.State == MEM_COMMIT) {
-                            free_size = G64(entry + 0x18);
-                            dbg_ok = 1;
-                        }
-                    }
-                }
-            }
-        }
-        hos_log("mem: the game's mapped pages %llu MB (peak %llu); heap %llu MB; the console's total %llu MB; heap frees %llu (last %llu KB; f1 %#llx entry %#llx ok %llu)",
-                (unsigned long long)(mapped_bytes >> 20), (unsigned long long)(mapped_peak >> 20),
-                (unsigned long long)(hos_heap_size >> 20), (unsigned long long)(hos_total_memory >> 20),
-                (unsigned long long)g_heap_free_total, (unsigned long long)(free_size >> 10),
-                (unsigned long long)dbg_field1, (unsigned long long)dbg_entry, (unsigned long long)dbg_ok);
+        hos_log("mem: mapped %llu MB; heap frees %llu",
+                (unsigned long long)(mapped_bytes >> 20), (unsigned long long)g_heap_free_total);
     }
 }
 
