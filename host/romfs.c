@@ -381,7 +381,19 @@ static HosRomfsFile *open_file(const char *rel, int stored, int *framed) {
     return out;
 }
 
-HosRomfsFile *hos_romfs_open(const char *rel) { return open_file(rel, 0, NULL); }
+HosRomfsFile *hos_romfs_open(const char *rel) {
+    HosRomfsFile *f = open_file(rel, 0, NULL);
+    if (f) {
+        static uint64_t o_total, o_count, o_logged;
+        o_count++; o_total += f->size;
+        if (f->size >= (4u << 20) || o_total >= o_logged + (256ull << 20)) {
+            o_logged = o_total & ~((256ull << 20) - 1);
+            hos_log("romfs open: %s (%llu KB; %llu opens = %llu MB)", rel,
+                    (unsigned long long)(f->size >> 10), (unsigned long long)o_count, (unsigned long long)(o_total >> 20));
+        }
+    }
+    return f;
+}
 
 HosRomfsFile *hos_romfs_open_stored(const char *rel, int *framed) { return open_file(rel, 1, framed); }
 
@@ -411,6 +423,13 @@ void hos_romfs_file_close(HosRomfsFile *f) {
 uint8_t *hos_romfs_read(const char *rel, size_t *n, size_t limit) {
     HosRomfsFile *f = hos_romfs_open(rel);
     if (!f) return NULL;
+    static uint64_t r_total, r_count, r_logged;
+    r_count++; r_total += f->size;
+    if (f->size >= (4u << 20) || (r_total >= r_logged + (256ull << 20))) {
+        r_logged = r_total & ~((256ull << 20) - 1);
+        hos_log("romfs: %s (%llu KB; %llu reads = %llu MB)", rel,
+                (unsigned long long)(f->size >> 10), (unsigned long long)r_count, (unsigned long long)(r_total >> 20));
+    }
     uint8_t *b = f->size <= limit ? (uint8_t *)malloc((size_t)f->size + 1) : NULL;
     if (b && hos_romfs_file_read(f, 0, b, f->size) != (int64_t)f->size) free(b), b = NULL;
     if (b) b[f->size] = 0, *n = (size_t)f->size;

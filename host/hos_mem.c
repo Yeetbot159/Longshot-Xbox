@@ -483,6 +483,12 @@ HLE(_ZN2nn2os19AllocateMemoryBlockEPmm) {
     uint64_t out = ARG(0), size = (ARG(1) + 0x1FFFFF) & ~0x1FFFFFULL;
     HOS_TRACE_CALL("AllocateMemoryBlock");
     LOCK();
+    static int block_clamp = -1;
+    if (block_clamp < 0) {
+        const char *e = getenv("HOS_HEAP_BLOCK_MB");
+        block_clamp = e ? atoi(e) : 0;
+    }
+    if (block_clamp > 0 && size > (uint64_t)block_clamp << 20) size = (uint64_t)block_clamp << 20;
     uint64_t a = HOS_HEAP_BASE + hos_heap_used;
     int ok = hos_heap_used + size <= hos_heap_size;
     if (ok) hos_heap_used += size;
@@ -556,9 +562,22 @@ static void pages_report_locked(void) {
     const uint64_t step = 256ULL << 20;
     if (mapped_bytes / step != mapped_logged / step) {
         mapped_logged = mapped_bytes;
-        /* The freed span's size, from the game's two-level lookup: Span+8 -> *(A64_MEM+field1) -> +0x18. */
-        hos_log("mem: mapped %llu MB; heap frees %llu",
-                (unsigned long long)(mapped_bytes >> 20), (unsigned long long)g_heap_free_total);
+        /* The freed span's fields: f0 (data address, a guest pointer); the page table hangs off f0+0x48 (the free
+           fn walks a64_gpu_pages there to get the span's size). */
+        uint64_t f0 = 0, f10 = 0, f14 = 0, pt = 0, pt48 = 0;
+        const uint64_t sp = g_heap_free_span;
+        if (sp) {
+            f0 = *(uint64_t *)(uintptr_t)sp;
+            f10 = *(uint64_t *)(uintptr_t)(sp + 0x50);
+            f14 = *(uint64_t *)(uintptr_t)(sp + 0x70);
+            if (f0 < HOS_GUEST_SPACE) {
+                MEMORY_BASIC_INFORMATION mbi;
+                if (VirtualQuery(GP(f0 + 0x48), &mbi, sizeof mbi) && mbi.State == MEM_COMMIT) pt48 = G64(f0 + 0x48);
+            }
+        }
+        hos_log("mem: mapped %llu MB; heap frees %llu (span f0 %#llx f10 %#llx f14 %#llx pt48 %#llx)",
+                (unsigned long long)(mapped_bytes >> 20), (unsigned long long)g_heap_free_total,
+                (unsigned long long)f0, (unsigned long long)f10, (unsigned long long)f14, (unsigned long long)pt48);
     }
 }
 
@@ -611,6 +630,18 @@ HLE(_ZN2nn2os19AllocateMemoryPagesEmm) {
         }
         mapped_bytes += (uint64_t)pages_count_locked(a, n, 1);
         pages_report_locked();
+        static uint64_t amp_total, amp_n, amp_max, amp_logged;
+        amp_total += n; amp_n++; if (n > amp_max) amp_max = n;
+        if (n >= (64u << 20)) {
+            static int told_big;
+            if (told_big++ < 40)
+                hos_log("mem: AllocateMemoryPages big: %#llx, %llu MB", (unsigned long long)a, (unsigned long long)(n >> 20));
+        }
+        if (amp_total >= amp_logged + (256ull << 20)) {
+            amp_logged = amp_total & ~((256ull << 20) - 1);
+            hos_log("mem: AllocateMemoryPages: %llu allocs, %llu MB, max %llu KB", (unsigned long long)amp_n,
+                    (unsigned long long)(amp_total >> 20), (unsigned long long)(amp_max >> 10));
+        }
         UNLOCK();
     }
     static int zero_all = -1;

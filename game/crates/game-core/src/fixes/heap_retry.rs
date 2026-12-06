@@ -415,6 +415,25 @@ fn gpu_alloc_in(g: &mut GuestCtx<'_>, game: u64, regs: [u64; 3], lr: u64, heap: 
 pub fn gpu_alloc(g: &mut GuestCtx<'_>, game: u64) {
     let regs = [g.x(layout::GPU_BLOCK_REG), g.x(layout::GPU_REQUEST_REG), g.x(layout::GPU_SIZE_REG)];
     let (a1, a2, lr) = (regs[1], regs[2], g.lr());
+    // (longshot measure) the GPU memory (meshes/terrain/lighting) the game asks for: totals per load.
+    if readable(a1) {
+        let count = load(a1 + layout::REQUEST_COUNT.offset());
+        let need = count.wrapping_mul(a2);
+        let what = load(a1 + layout::REQUEST_WHAT.offset());
+        let name = guest_string(what, 63).unwrap_or_else(|| "?".to_owned());
+        static TOTAL: AtomicU64 = AtomicU64::new(0);
+        static N: AtomicU64 = AtomicU64::new(0);
+        let n = N.fetch_add(1, Ordering::Relaxed) + 1;
+        let t = TOTAL.fetch_add(need, Ordering::Relaxed).wrapping_add(need);
+        if need >= (4 << 20) || n.is_multiple_of(512) {
+            host_sys::log::info(&format!(
+                "game: GPU mem {n} allocs = {} MB; {name}: {} bytes (lr {})",
+                t >> 20,
+                need,
+                hex(lr)
+            ));
+        }
+    }
     let on = retry_on() && readable(a1);
     let refused = readable(a1) && load(a1 + layout::REQUEST_HEAP.offset()) != 0 && test_fail(Kind::Gpu);
     if refused && !on {
@@ -672,6 +691,20 @@ fn heap_alloc_site(g: &mut GuestCtx<'_>, holder: u64) {
     let size = g.x(layout::CPU_SIZE_REG);
     let align = g.x(layout::CPU_ALIGN_REG);
     let lr = g.lr();
+    // (longshot measure) the CPU heap allocations (model buffers/objects/blocks): totals + large ones.
+    {
+        static TOTAL: AtomicU64 = AtomicU64::new(0);
+        static N: AtomicU64 = AtomicU64::new(0);
+        let n = N.fetch_add(1, Ordering::Relaxed) + 1;
+        let t = TOTAL.fetch_add(size, Ordering::Relaxed).wrapping_add(size);
+        if size >= (1 << 20) || n.is_multiple_of(1024) {
+            host_sys::log::info(&format!(
+                "game: CPU alloc {n} = {} MB; {size} bytes (lr {})",
+                t >> 20,
+                hex(lr)
+            ));
+        }
+    }
     // (refused, or a tryAlloc that did not run: no allocation, not the heap pointer x0 still holds)
     let f = g.x(layout::CPU_FN_REG);
     if (test_enabled() && heap_refuse(g, heap, holder, lr)) || !run(g, f) {
