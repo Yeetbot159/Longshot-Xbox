@@ -788,6 +788,24 @@ static const MkwVkRenderer *load_vulkan(const char *dll) {
 }
 
 int rx_start(void *hwnd) {
+#ifdef _WIN32
+    /* (longshot) RX_D3D12=1: the Direct3D 12 back end (longshot_d3d12.dll beside the executable, docs/d3d12.md) in place of
+       Vulkan, which starts instead when that DLL is missing or does not start. HOS_D3D12=1 the same, where RX_D3D12 is unset. */
+    const char *d3d12 = getenv("RX_D3D12");
+    if (!d3d12) d3d12 = getenv("HOS_D3D12");
+    if (d3d12 && d3d12[0] == '1') {
+        const MkwVkRenderer *d = load_vulkan("longshot_d3d12.dll");
+        if (d) hos_log("report: renderer Direct3D 12");
+        (void)InterlockedExchangePointer((PVOID *)&startup_renderer, (void *)d);
+        if (d && d->start(hwnd)) {
+            vk = d;
+            hos_log("rx: renderer: Direct3D 12 (longshot_d3d12.dll)");
+            flush_early();
+            return 1;
+        }
+        hos_log("rx: the Direct3D 12 back end did not start: Vulkan instead");
+    }
+#endif
     /* (longshot: Vulkan, the only renderer; RX_BACKEND, which once picked the WebGPU one, is not read) */
     const char *dll = "longshot_vk.dll";
     const MkwVkRenderer *r = load_vulkan(dll);

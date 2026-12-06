@@ -973,6 +973,9 @@ GONE(RX_VK_VB_RANGE, "2026-11-16", "it does nothing: only the vertex bindings th
 GONE(RX_VK_WB_REPORTS, "2026-11-16", "it does nothing: CPU-owned report words are always left out of the write-back")
 GONE(RX_VK_ZERO_HOLES, "2026-11-16", "it does nothing: the all-zero check always skips the guest memfd's holes (Linux)")
 GONE(RX_VK_ZERO_UPLOAD, "2026-11-16", "it does nothing: all-zero textures of 32 MB or more are always cleared on the GPU")
+/* (longshot, ported from feat/d3d12-renderer) the Direct3D 12 back end */
+SW(RX_D3D12, attempt, bool, "off: the Vulkan back end (longshot_vk.dll)", "=1 starts the Direct3D 12 back end (longshot_d3d12.dll, docs/d3d12.md) instead, and Vulkan when that DLL is missing or does not start.")
+SW(HOS_D3D12, attempt, bool, "off: as RX_D3D12", "=1 as RX_D3D12=1 when RX_D3D12 is unset (host/rx_backend.c rx_start): the Direct3D 12 back end.")
 SETTING(HOS_AUDIO_CHANNELS, "system/audio:audio_output")
 SETTING(HOS_CORES, "system/thread-settings:host_cores")
 SETTING(HOS_FRAME_SKIP_TAIL, "system/graphics:skip_upscaler_wait")
