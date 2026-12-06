@@ -23,6 +23,12 @@ People** in `certlm.msc` after testing if you no longer want to trust packages s
 
 ## What changed
 
+- The on-console builder no longer needs FFmpeg. `nn_video.c` failed to compile on Series S and Series X with
+  `'libavcodec/avcodec.h' file not found` because the UWP package ships llvm-mingw but no FFmpeg or dav1d. It now
+  compiles against a small UWP stand-in for the libavcodec/libswscale surface it uses. VP8/VP9 report unavailable, as
+  the other no-FFmpeg builds do; OoT's AV1 movies still decode through Media Foundation (`mf_av1.c`), which the package
+  already builds. The packet/frame plumbing and the pool's NV12-to-RGBA read stay working. This is a build fix, not
+  validated on a console.
 - On this PC, under a 5 GiB job, eight CPUs, and a 33.33% host CPU cap, the long opening movie (9,254 pictures) plays when guest maps stay at 1,100 MB during a movie, dav1d is in its low-memory mode, and Dozen uses coherent copies for guest pools that cannot be imported. After that movie the in-engine Deku Tree timeline was not requested. Kokiri Forest, Hyrule Field, and a game save were not reached. This was not run on a console.
 - The probe tests a CPU-mapped D3D12 write-back buffer using a shader that reads CPU-written values and writes results
   for the CPU to check after a fence. A Series S 0.2.23.0 report passed this small test; it is not a guest-memory fallback.
