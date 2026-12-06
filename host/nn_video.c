@@ -23,8 +23,12 @@
 #ifdef _WIN32
 #include <shellapi.h>
 #endif
+#ifdef LONGSHOT_UWP
+#include "uwp/uwp_ffmpeg.h"   /* (the console package ships no FFmpeg: AV1 is Media Foundation's, host/mf_av1.c) */
+#else
 #include <libavcodec/avcodec.h>
 #include <libswscale/swscale.h>
+#endif
 #ifndef LONGSHOT_ENV_H   /* (env_on: the switches' one rule) */
 #include "../gpu/vk/compat/longshot_env.h"
 #endif

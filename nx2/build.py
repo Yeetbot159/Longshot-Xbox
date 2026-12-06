@@ -1137,8 +1137,9 @@ def main():
                            and (f != "dav1d_av1.c" or dav1d_windows()))
         if LINUX:   # (the window on SDL2, the Win32 calls on POSIX, no Media Foundation and no WebGPU renderer)
             host_srcs += [os.path.join(POSIX, f) for f in ("win32_posix.c", "display_sdl.c", "linux_stubs.c", "prof.c")]
-        if UWP:   # (the app's CoreWindow, sound and shell through its table; the game's main called by the app)
-            host_srcs += [os.path.join(UWP_HOST, f) for f in ("display_uwp.c", "win32_uwp.c", "uwp_entry.c")]
+        if UWP:   # (the app's CoreWindow, sound and shell through its table; the game's main called by the app;
+                  #  and the libavcodec/libswscale stand-in for nn_video.c, since the console package ships no FFmpeg)
+            host_srcs += [os.path.join(UWP_HOST, f) for f in ("display_uwp.c", "win32_uwp.c", "uwp_entry.c", "uwp_ffmpeg.c")]
     else:
         srcs += [os.path.join(NX2_RT, "eden_shim.c"), write_info(out)]
     if kit.env_on("RX_VK_ONLY"):   # (no lift needed: the back end alone)
