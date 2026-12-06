@@ -58,11 +58,12 @@ static uint64_t low_hole[2][2];
 #include <string.h>
 
 void (*volatile g_heap_free_trampoline)(void);
-uint64_t g_heap_free_total;
+uint64_t g_heap_free_total, g_heap_free_span;
 
 __attribute__((naked)) static void heap_free_hook_stub(void) {
     __asm__ volatile(
         "incq g_heap_free_total(%rip)\n"
+        "mov %rcx, g_heap_free_span(%rip)\n"
         "jmp *g_heap_free_trampoline(%rip)\n");
 }
 
