@@ -56,14 +56,14 @@ std::atomic<int> memos_now{63};   // (RX_D3D12_MEMOS: list_switches)
 namespace {
 
 constexpr uint32_t kRuntimeWords = 12;            // (dxil_spirv_vertex_runtime_data: 36 bytes; the compute one: 28)
-constexpr uint64_t kUploadBytes = 256ull << 20;   // the upload ring
+constexpr uint64_t kUploadBytes = 128ull << 20;   // the upload ring (was 256 MB: halved; the ring wraps, the renderer waits for the GPU)
 constexpr uint32_t kViews = 500000;               // shader-visible CBV / SRV / UAV descriptors
 constexpr uint32_t kSamplers = 2048;              // (the most a shader-visible sampler heap holds)
 constexpr uint32_t kSamplerHeaps = 4;             // (sampler heaps the tables go round: sampler_table)
 constexpr uint64_t kMaxCopy = 64ull << 20;        // (a vertex or index buffer's copy, at most)
 constexpr uint64_t kStorageBytes = 64ull << 20;   // the storage ring: storage buffers' snapshots, in the GPU upload heap
 constexpr uint64_t kStorageCap = 1ull << 20;      // (a storage buffer's snapshot, at most)
-constexpr uint64_t kBounceBytes = 256ull << 20;   // the bounce ring, in VRAM: storage buffers a dispatch's atomics write
+constexpr uint64_t kBounceBytes = 128ull << 20;   // the bounce ring, in VRAM (was 256 MB: halved; the bounce is rarely used)
 constexpr uint64_t kHomesBelow = 1ull << 40;      // (a home's range: below NVN's virtual pools, whose pages move)
 // (the save bounces ~43 MB a frame: in 32 MB the replay waited for the GPU twice a frame, ~20 ms, CPU and GPU in turn)
 // (storage_bare) a bare pointer's binding: to its pool's end, at most 1 MB when written, else as far as a raw view reaches (2^27
