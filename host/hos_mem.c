@@ -424,6 +424,16 @@ HLE(_ZN2nn2os19AllocateMemoryBlockEPmm) {
     int ok = hos_heap_used + size <= hos_heap_size;
     if (ok) hos_heap_used += size;
     UNLOCK();
+    static uint64_t mb_req, mb_alloc, mb_logged; static int mb_blocks;
+    if (ok) {
+        mb_req += ARG(1); mb_alloc += size; mb_blocks++;
+        if (mb_alloc >= mb_logged + (256ull << 20)) {
+            mb_logged = mb_alloc & ~((256ull << 20) - 1);
+            hos_log("heap: %d blocks, %llu MB allocated (asked %llu MB, over %llu MB)", mb_blocks,
+                    (unsigned long long)(mb_alloc >> 20), (unsigned long long)(mb_req >> 20),
+                    (unsigned long long)((mb_alloc - mb_req) >> 20));
+        }
+    }
     if (!ok) {
         hos_log("AllocateMemoryBlock(%#llx): heap exhausted", (unsigned long long)size);
         RET(0x1A01);   /* os::ResultOutOfMemory */
@@ -546,8 +556,10 @@ HLE(_ZN2nn2os19AllocateMemoryPagesEmm) {
         /* (mkw-recomp) above 4 GB the used-page bitmap does not reach, and zeroing the whole range wiped live data
            when the game mapped pages over memory it already used (a heap's list lost its links). Horizon's rule
            instead: only newly mapped pages read as zero. A commit leaves committed pages as they are and gives fresh
-           ones zeroed; FreeMemoryPages decommits. */
-        hos_commit(a, n);
+           ones zeroed; FreeMemoryPages decommits.
+           (memory-5gb) no eager hos_commit: the pages stay reserved and are committed on the game's first touch
+           (mkw_glue.c commit_on_touch, zeroed by Windows' demand-zero), so a mapped range the game never writes
+           costs no commit. */
     } else if (zero_all || end > (1ULL << 32) || end < a) {
         memset(GP(a), 0, n);
     } else {
