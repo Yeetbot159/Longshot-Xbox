@@ -48,6 +48,66 @@ static uint64_t region_floor = ~0ULL;   /* the lowest region (none yet: the wind
    to the system region, and from the image's end to the heap. */
 static uint64_t low_hole[2][2];
 
+/* ---- (exp/sead-discard) a logging detour on the game's TlsHeapCentral::MergeIntoFreeList_ ----
+   The game's heap (one 6556 MB AllocateMemoryBlock) is managed by nn::nlibsdk::heap::TlsHeapCentral, whose
+   MergeIntoFreeList_ (f_850f7c90, image base + 0x30da050) merges a freed Span into the free list. The freed
+   pages stay committed (the path never reaches FreeMemoryPages), so this logs each free to learn how much the
+   game actually returns before any discard is tried. HOS_HEAP_FREE_LOG=1 enables it. */
+#if defined(_WIN32) && !defined(__EMSCRIPTEN__)
+#include <stdint.h>
+#include <string.h>
+
+void (*volatile g_heap_free_trampoline)(void);
+uint64_t g_heap_free_total;
+
+__attribute__((naked)) static void heap_free_hook_stub(void) {
+    __asm__ volatile(
+        "incq g_heap_free_total(%rip)\n"
+        "jmp *g_heap_free_trampoline(%rip)\n");
+}
+
+/* The game's code moves each relink (the host's object size shifts the lifted .text), so the function is found by
+   its instruction signature instead of a hardcoded RVA. */
+static uint8_t *heap_free_find_fn(void) {
+    uint8_t *const base = (uint8_t *)GetModuleHandleA(NULL);
+    /* MergeIntoFreeList_: movabs $0x100000000000,%r15; mov (%rcx),%rbp; mov 0x8(%rcx),%rcx; mov %rcx,0x70(%rsp) */
+    static const uint8_t sig[] = {0x49, 0xbf, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00,
+                                  0x48, 0x8b, 0x29, 0x48, 0x8b, 0x49, 0x08, 0x48, 0x89, 0x4c, 0x24, 0x70};
+    for (uint8_t *p = base + 0x1000; p < base + 0x4000000 - sizeof sig; p++) {
+        if (memcmp(p, sig, sizeof sig)) continue;
+        for (uint8_t *q = p - 40; q < p; q++)   /* back up to push %r15; push %r14 */
+            if (q[0] == 0x41 && q[1] == 0x57 && q[2] == 0x41 && q[3] == 0x56) return q;
+        return NULL;
+    }
+    return NULL;
+}
+
+void heap_free_hook_install(void) {
+    static int done;
+    if (done || !env_on("HOS_HEAP_FREE_LOG")) return;
+    done = 1;
+    uint8_t *const fn = heap_free_find_fn();
+    if (!fn) {
+        hos_log("heap-free: MergeIntoFreeList_ not found");
+        return;
+    }
+    uint8_t saved[8];
+    memcpy(saved, fn, 8);
+    uint8_t *const tr = (uint8_t *)VirtualAlloc(NULL, 32, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+    if (!tr) return;
+    memcpy(tr, saved, 8);
+    tr[8] = 0xE9;                                /* jmp rel32 back to fn + 8 */
+    *(int32_t *)(tr + 9) = (int32_t)((fn + 8) - (tr + 13));
+    g_heap_free_trampoline = (void (*)(void))(void *)tr;
+    DWORD old;
+    VirtualProtect(fn, 8, PAGE_EXECUTE_READWRITE, &old);
+    fn[0] = 0xE9;                                /* jmp rel32 to the stub */
+    *(int32_t *)(fn + 1) = (int32_t)((uint8_t *)&heap_free_hook_stub - (fn + 5));
+    VirtualProtect(fn, 8, old, &old);
+    hos_log("heap-free: detour on MergeIntoFreeList_ (%p -> %p)", (void *)fn, (void *)&heap_free_hook_stub);
+}
+#endif
+
 void hos_mem_init(uint64_t image_end) {
 #ifdef _WIN32
     uint32_t hos_output_size(int height);
@@ -73,6 +133,7 @@ void hos_mem_init(uint64_t image_end) {
     /* mkw-recomp: a Switch 2 application gets 9809 MB (Eglantine's KSystemControl, 12 GB arrangement) */
     hos_total_memory = (mb ? mb : 9809ULL) << 20;
 #endif
+    heap_free_hook_install();
 }
 
 uint64_t hos_region_floor(void) { return region_floor; }
@@ -493,9 +554,10 @@ static void pages_report_locked(void) {
     const uint64_t step = 256ULL << 20;
     if (mapped_bytes / step != mapped_logged / step) {
         mapped_logged = mapped_bytes;
-        hos_log("mem: the game's mapped pages %llu MB (peak %llu); heap %llu MB; the console's total %llu MB",
+        hos_log("mem: the game's mapped pages %llu MB (peak %llu); heap %llu MB; the console's total %llu MB; heap frees %llu",
                 (unsigned long long)(mapped_bytes >> 20), (unsigned long long)(mapped_peak >> 20),
-                (unsigned long long)(hos_heap_size >> 20), (unsigned long long)(hos_total_memory >> 20));
+                (unsigned long long)(hos_heap_size >> 20), (unsigned long long)(hos_total_memory >> 20),
+                (unsigned long long)g_heap_free_total);
     }
 }
 
