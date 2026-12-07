@@ -19,23 +19,38 @@ jobs:
         with:
           python-version: '3.14'
 
-      - name: Fetch the build tools (llvm-mingw + the CPM headers)
+      - name: Fetch the build tools (llvm-mingw + the CPM headers) and DirectX-Headers
         shell: pwsh
-        run: python -I scripts/dev.py env | Out-String | Write-Host
-        # (the tools are fetched by longshot-builder dev tools install; see docs/dev/setup.md)
+        run: |
+          # (same archives tools.lock names; installed by "longshot-builder dev tools install" locally)
+          $tools = "$env:RUNNER_TEMP\tools"
+          New-Item -ItemType Directory -Force $tools | Out-Null
+          $mingw = "https://git-cdn.magicbean.dev/api/packages/MagicBeanDev/generic/llvm-mingw-windows-x64/20261104-x64-2/3921fc3af9963c1f3d8bbf149972bc43b33bed498f1d75d2ad1a8c3c548d3aab-llvm-mingw.tar.zst"
+          $cpm = "https://git-cdn.magicbean.dev/api/packages/MagicBeanDev/generic/cpm-linux-x64/v1.4.345-vulkan-sdk-1.4.341.0-v3.3.0/5e930ba18fb34fc4f046d95d8ec874e20e845ef9215fbc14efe4ae61abb630bb-cpm.tar.zst"
+          Invoke-WebRequest $mingw -OutFile "$tools\llvm-mingw.tar.zst"
+          Invoke-WebRequest $cpm -OutFile "$tools\cpm.tar.zst"
+          pip install zstandard
+          python -c "import zstandard,sys; [zstandard.ZstdDecompressor().copy_stream(open(i,'rb'), open(o,'wb')) for i,o in [('$tools\llvm-mingw.tar.zst','$tools\llvm-mingw.tar'),('$tools\cpm.tar.zst','$tools\cpm.tar')]]"
+          tar -xf "$tools\llvm-mingw.tar" -C $tools
+          tar -xf "$tools\cpm.tar" -C $tools
+          # (Microsoft's DirectX-Headers, not in tools.lock)
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/microsoft/DirectX-Headers.git "$tools\directx-headers"
+          git -C "$tools\directx-headers" sparse-checkout set include
+          "TOOLS=$tools" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Build the D3D12 renderer (longshot_d3d12.dll)
         shell: pwsh
         run: python -I gpu/d3d12/build.py --out xbox\out\renderer-d3d12
         env:
-          LONGSHOT_MINGW: ${{ runner.temp }}\tools\llvm-mingw
-          RX_CPM: ${{ runner.temp }}\tools\cpm
+          LONGSHOT_MINGW: ${{ env.TOOLS }}\llvm-mingw
+          RX_CPM: ${{ env.TOOLS }}\cpm
+          LONGSHOT_DIRECTX_HEADERS: ${{ env.TOOLS }}\directx-headers
 
       - name: Build the launcher + pack + sign (Longshot.msix + cert)
         shell: pwsh
         run: powershell -ExecutionPolicy Bypass -File xbox\app\build.ps1 -RendererD3D12 xbox\out\renderer-d3d12\longshot_d3d12.dll -Version 0.2.15.0
         env:
-          LONGSHOT_MINGW: ${{ runner.temp }}\tools\llvm-mingw
+          LONGSHOT_MINGW: ${{ env.TOOLS }}\llvm-mingw
 
       - name: Create the release
         uses: softprops/action-gh-release@v2
