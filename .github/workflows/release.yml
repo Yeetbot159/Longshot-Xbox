@@ -9,19 +9,38 @@ permissions:
   contents: write
 
 jobs:
-  release:
-    runs-on: ubuntu-latest
+  build-and-release:
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Collect install instructions
-        run: cat docs/user/xbox-install.md
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+
+      - name: Fetch the build tools (llvm-mingw + the CPM headers)
+        shell: pwsh
+        run: python -I scripts/dev.py env | Out-String | Write-Host
+        # (the tools are fetched by longshot-builder dev tools install; see docs/dev/setup.md)
+
+      - name: Build the D3D12 renderer (longshot_d3d12.dll)
+        shell: pwsh
+        run: python -I gpu/d3d12/build.py --out xbox\out\renderer-d3d12
+        env:
+          LONGSHOT_MINGW: ${{ runner.temp }}\tools\llvm-mingw
+          RX_CPM: ${{ runner.temp }}\tools\cpm
+
+      - name: Build the launcher + pack + sign (Longshot.msix + cert)
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File xbox\app\build.ps1 -RendererD3D12 xbox\out\renderer-d3d12\longshot_d3d12.dll -Version 0.2.15.0
+        env:
+          LONGSHOT_MINGW: ${{ runner.temp }}\tools\llvm-mingw
 
       - name: Create the release
         uses: softprops/action-gh-release@v2
         with:
-          body_path: xbox-release-notes.md
+          body_path: xbox/RELEASE.md
           files: |
             xbox/out/Longshot.msix
             xbox/out/LongshotXbox.cer
-          fail_on_unmatched_files: false
