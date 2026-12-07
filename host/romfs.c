@@ -7,11 +7,14 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <io.h>
 #else
 #include <pthread.h>
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/mman.h>
+#include <unistd.h>
 #endif
 
 extern const char *hos_romfs_dir;        /* nn_fs.c: the romfs folder (set by hos_main.c) */
@@ -30,11 +33,82 @@ void hos_log(const char *fmt, ...);   /* (hos_thread.c) */
 #endif
 
 /* A zstd-stored file of the .nup, decoded: shared by every open of it, and kept a while after its last close (the game
-   opens some files again and again), the closed ones under KEEP_CLOSED bytes, the least recently used let go first */
+   opens some files again and again), the closed ones under KEEP_CLOSED bytes, the least recently used let go first.
+   The decoded bytes are mapped from a backing file (read-only, so the view is the file's page cache and costs address
+   space, not commit: Tiramisu's SSD-over-RAM overlap, xanstomper/Tiramisu), not malloc'd private memory. */
+#ifdef _WIN32
+typedef struct RomfsMap { HANDLE file, mapping; } RomfsMap;
+#else
+typedef struct RomfsMap { int fd; } RomfsMap;
+#endif
+
+/* (data, size) as a read-only file view: written to a fresh backing file and mapped; the view is returned, its file in m.
+   NULL when it cannot be made. The bytes are the file's clean page cache, charged as address space, not commit. */
+static uint8_t *map_ro(const uint8_t *data, size_t size, RomfsMap *m) {
+    if (!m) return NULL;
+#ifdef _WIN32
+    wchar_t tmp[MAX_PATH], name[MAX_PATH];
+    if (!GetTempPathW(MAX_PATH, tmp)) return NULL;
+    if (!GetTempFileNameW(tmp, L"lrs", 0, name)) return NULL;
+    m->file = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS,
+                          FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    if (m->file == INVALID_HANDLE_VALUE) return NULL;
+    DWORD wrote = 0;
+    if (size && (!WriteFile(m->file, data, (DWORD)size, &wrote, NULL) || wrote != size)) {
+        CloseHandle(m->file);
+        return NULL;
+    }
+    m->mapping = CreateFileMappingW(m->file, NULL, PAGE_READONLY, 0, 0, NULL);
+    if (!m->mapping) {
+        CloseHandle(m->file);
+        return NULL;
+    }
+    uint8_t *view = (uint8_t *)MapViewOfFile(m->mapping, FILE_MAP_READ, 0, 0, size ? size : 1);
+    if (!view) {
+        CloseHandle(m->mapping), CloseHandle(m->file);
+        return NULL;
+    }
+    return view;
+#else
+    m->fd = -1;
+    char path[] = "/tmp/longshot-romfs-XXXXXX";
+    m->fd = mkstemp(path);
+    if (m->fd < 0) return NULL;
+    unlink(path);
+    if (size && (write(m->fd, data, size) != (ssize_t)size || ftruncate(m->fd, (off_t)size))) {
+        close(m->fd), m->fd = -1;
+        return NULL;
+    }
+    uint8_t *view = (uint8_t *)mmap(NULL, size ? size : 1, PROT_READ, MAP_PRIVATE, m->fd, 0);
+    if (view == MAP_FAILED) {
+        close(m->fd), m->fd = -1;
+        return NULL;
+    }
+    return view;
+#endif
+}
+
+static void unmap_ro(uint8_t *view, size_t size, RomfsMap *m) {
+    if (!view) return;
+#ifdef _WIN32
+    UnmapViewOfFile(view);
+    if (m) {
+        if (m->mapping) CloseHandle(m->mapping);
+        if (m->file && m->file != INVALID_HANDLE_VALUE) CloseHandle(m->file);
+        m->mapping = NULL, m->file = NULL;
+    }
+#else
+    munmap(view, size ? size : 1);
+    if (m && m->fd >= 0) close(m->fd), m->fd = -1;
+#endif
+    (void)size;
+}
+
 typedef struct Decoded {
     struct Decoded *next;
     uint64_t offset, stored;   /* (its frame's place and length in the .nup, and size: the key) */
     uint8_t *data;
+    RomfsMap map;              /* (the backing file the decoded bytes are mapped from) */
     uint64_t size, used;   /* (used: when it was last closed) */
     int opens;
 } Decoded;
@@ -86,7 +160,11 @@ static Decoded *decode(const HosRomfsEntry *e) {
     free(frame);
     Decoded *mine = ok ? (Decoded *)malloc(sizeof *mine) : NULL;
     if (!mine) { free(data); return NULL; }
-    *mine = (Decoded){NULL, e->offset, e->stored, data, e->size, 0, 1};
+    RomfsMap map = {0};
+    uint8_t *view = ok ? map_ro(data, (size_t)e->size, &map) : NULL;
+    free(data);
+    if (ok && !view) { free(mine); return NULL; }
+    *mine = (Decoded){NULL, e->offset, e->stored, view, map, e->size, 0, 1};
     LOCK();
     if ((had = reopen(e))) {
         UNLOCK();
@@ -122,7 +200,7 @@ static void release(Decoded *d) {
     UNLOCK();
     while (gone) {
         Decoded *next = gone->next;
-        free(gone->data), free(gone);
+        unmap_ro(gone->data, (size_t)gone->size, &gone->map), free(gone);
         gone = next;
     }
 }
