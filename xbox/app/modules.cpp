@@ -243,6 +243,7 @@ HMODULE open_module(const char* name) {
         return (HMODULE)raw;
     }
     if (b == "vulkan-1.dll") {   // (Dozen, the Vulkan driver, in the loader's place)
+        if (g_cfg.renderer == Renderer::d3d12) return nullptr;   // (the D3D12 back end does not import vulkan-1.dll)
         Mapped* m = map(b, in_folder("vulkan_dzn.dll"), {{"vkGetInstanceProcAddr", "vk_icdGetInstanceProcAddr"}});
         if (!m) return nullptr;
         if (auto negotiate = (int (*)(uint32_t*))pel_symbol(m->m, "vk_icdNegotiateLoaderICDInterfaceVersion")) {
@@ -253,6 +254,10 @@ HMODULE open_module(const char* name) {
     }
     if (b == "longshot_vk.dll") {
         Mapped* m = map(b, in_folder("longshot_vk.dll"), {});
+        return m ? (HMODULE)pel_base(m->m) : nullptr;
+    }
+    if (b == "longshot_d3d12.dll") {   // (the native Direct3D 12 back end, no Vulkan ICD)
+        Mapped* m = map(b, in_folder("longshot_d3d12.dll"), {});
         return m ? (HMODULE)pel_base(m->m) : nullptr;
     }
     return open_windows(b);
@@ -449,6 +454,7 @@ std::string where(const char* name) {
     if (Mapped* m = mapped_named(b)) return "pel " + narrow(m->path.c_str());
     if (b == "vulkan-1.dll") return "pel " + narrow(in_folder("vulkan_dzn.dll").c_str());
     if (b == "longshot_vk.dll") return "pel " + narrow(in_folder("longshot_vk.dll").c_str());
+    if (b == "longshot_d3d12.dll") return "pel " + narrow(in_folder("longshot_d3d12.dll").c_str());
     return GetFileAttributesW(in_folder(b.c_str()).c_str()) != INVALID_FILE_ATTRIBUTES ? "package" : "system";
 }
 

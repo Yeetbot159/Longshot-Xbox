@@ -22,10 +22,16 @@
 
 namespace longshot_xbox::modules {
 
+// The renderer the game module was built for, and the package modules it needs loaded by hand:
+//   vulkan_dozen: the Vulkan back end (longshot_vk.dll) over Mesa's Dozen (vulkan_dzn.dll as vulkan-1.dll)
+//   d3d12:        the native Direct3D 12 back end (longshot_d3d12.dll), no Vulkan ICD
+enum class Renderer { vulkan_dozen, d3d12 };
+
 struct Config {
-    std::wstring folder;                              // the package's folder: longshot_vk.dll, vulkan_dzn.dll, longshot_tls.dll
+    std::wstring folder;                              // the package's folder: longshot_vk.dll, longshot_d3d12.dll, vulkan_dzn.dll, longshot_tls.dll
     std::wstring local_state;                         // Mesa's cache path for SHGetFolderPathA(CSIDL_LOCAL_APPDATA)
     std::function<void(const std::string&)> log;      // (may be empty)
+    Renderer renderer = Renderer::vulkan_dozen;       // which renderer the module set uses
 };
 void configure(const Config& c);
 

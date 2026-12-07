@@ -100,6 +100,7 @@ struct State {
     uint64_t memory_limit = 0;
     uint64_t expected_memory_limit = 0;
     lx::Mode mode = lx::Mode::automatic;
+    lx::modules::Renderer renderer = lx::modules::Renderer::vulkan_dozen;
     std::vector<fs::path> drives;
     std::vector<lx::DataFolder> romfs_folders, exefs_folders;
     int romfs = -1, exefs = -1;
@@ -132,7 +133,8 @@ void save_settings() {
         std::lock_guard lk(S.m);
         if (S.romfs >= 0 && S.romfs < int(S.romfs_folders.size())) romfs = narrow(S.romfs_folders[S.romfs].folder.wstring());
         if (S.exefs >= 0 && S.exefs < int(S.exefs_folders.size())) exefs = narrow(S.exefs_folders[S.exefs].folder.wstring());
-        write_file(local_folder / "launcher.ini", std::string("mode=") + lx::mode_key(S.mode) + "\nromfs=" + romfs + "\nexefs=" + exefs + "\n");
+        write_file(local_folder / "launcher.ini", std::string("mode=") + lx::mode_key(S.mode) + "\nrenderer=" +
+                    (S.renderer == lx::modules::Renderer::d3d12 ? "d3d12" : "vulkan") + "\nromfs=" + romfs + "\nexefs=" + exefs + "\n");
     }
 }
 
@@ -156,6 +158,7 @@ void load_settings(std::string& romfs, std::string& exefs) {
     while (std::getline(in, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         if (line.rfind("mode=", 0) == 0) S.mode = lx::mode_from_key(line.substr(5));
+        if (line.rfind("renderer=", 0) == 0) S.renderer = line.substr(9) == "d3d12" ? lx::modules::Renderer::d3d12 : lx::modules::Renderer::vulkan_dozen;
         if (line.rfind("romfs=", 0) == 0) romfs = line.substr(6);
         if (line.rfind("exefs=", 0) == 0) exefs = line.substr(6);
         if (line.rfind("game=", 0) == 0) legacy_game = line.substr(5);
@@ -430,6 +433,10 @@ void play() {
             OutputDebugStringA((s + "\n").c_str());
             S.note(s);
         };
+        {
+            std::lock_guard lk(S.m);
+            cfg.renderer = S.renderer;
+        }
         lx::modules::configure(cfg);
         lx::modules::add_virtual("dcomp.dll", lx::dcomp::lookup);
         lx::dcomp::set_show(lx::present::set_game);
@@ -484,7 +491,7 @@ void play() {
 
 // ---- the window ----
 
-enum Row { kConsole, kMode, kRomfs, kExefs, kBuild, kPlay, kRows };
+enum Row { kConsole, kMode, kRenderer, kRomfs, kExefs, kBuild, kPlay, kRows };
 
 struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
     IFrameworkView CreateView() { return *this; }
@@ -555,6 +562,12 @@ private:
                 S.mode = lx::Mode((int(S.mode) + 3 + dir) % 3);
             }
             apply_mode();
+        } else if (row_ == kRenderer) {
+            {
+                std::lock_guard lk(S.m);
+                S.renderer = S.renderer == lx::modules::Renderer::vulkan_dozen ? lx::modules::Renderer::d3d12 : lx::modules::Renderer::vulkan_dozen;
+            }
+            save_settings();
         } else if (row_ == kRomfs || row_ == kExefs) {
             {
                 std::lock_guard lk(S.m);
@@ -572,6 +585,7 @@ private:
 
     void activate() {
         if (row_ == kMode) change(1);
+        if (row_ == kRenderer) change(1);
         if (row_ == kRomfs || row_ == kExefs) {
             std::string wanted_romfs, wanted_exefs;
             {
@@ -603,6 +617,8 @@ private:
         };
         return {{"Console", console},
                 {"Mode", "< " + mode + " >   " + p.summary},
+                {"Renderer", "< " + std::string(S.renderer == lx::modules::Renderer::d3d12 ? "D3D12" : "Vulkan + Dozen") +
+                              " >   the game module's graphics back end"},
                 {"ROMFS folder", folder_text(S.romfs_folders, S.romfs, true)},
                 {"ExeFS folder", folder_text(S.exefs_folders, S.exefs, false)},
                 {"Build", S.busy ? "Building on console..." : "A: compile the game module on this console"},
