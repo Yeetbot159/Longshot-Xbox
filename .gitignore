@@ -36,6 +36,11 @@ __pycache__/
 *.ilk
 *.sha1
 *.log
+# ---- the Xbox app's build output (the .msix, the .cer, the packaged tools) ----
+/xbox/out/
+*.msix
+*.cer
+*.msixbundle
 
 # ---- Linux builds ----
 build-linux/
