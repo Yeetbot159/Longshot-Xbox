@@ -1,14 +1,17 @@
-﻿# Build the launcher into xbox\out\Longshot.msix (and the certificate beside it), ready for Device Portal.
-#     powershell -ExecutionPolicy Bypass -File xbox\app\build.ps1 [-Version 1.2.3.0] [-Mesa <folder>] [-Mingw <folder>] [-Renderer <longshot_vk.dll>]
+# Build the launcher into xbox\out\Longshot.msix (and the certificate beside it), ready for Device Portal.
+#     powershell -ExecutionPolicy Bypass -File xbox\app\build.ps1 [-Version 1.2.3.0] [-Mesa <folder>] [-Mingw <folder>]
+#                                                               [-Renderer <longshot_vk.dll>] [-RendererD3D12 <longshot_d3d12.dll>]
 #
 # The package holds what is the same for every player and holds nothing of the game: the launcher, the TLS slot, Mesa's
 # Dozen (vulkan_dzn.dll, dxil.dll: mesa-dist-win's x64 folder), llvm-mingw's C++ runtime (the game module's and the
-# renderer's), and the renderer built for the Xbox (LONGSHOT_XBOX=1 RX_VK_ONLY=1, nx2/build.py), when one is given.
+# renderer's), and the renderers built for the Xbox (the Vulkan back end over Dozen, LONGSHOT_XBOX=1 RX_VK_ONLY=1; and the
+# native Direct3D 12 back end, gpu/d3d12/build.py), when given. The launcher's Renderer row picks which the game uses.
 param(
     [string]$Version = '1.0.0.0',
     [string]$Mesa = $(if ($env:LONGSHOT_MESA) { $env:LONGSHOT_MESA } else { 'D:\longshot-tools\mesa-eval\x\x64' }),
     [string]$Mingw = $(if ($env:LONGSHOT_MINGW) { $env:LONGSHOT_MINGW } else { 'D:\longshot-tools\llvm-mingw-20261104-ucrt-x86_64' }),
     [string]$Renderer = '',
+    [string]$RendererD3D12 = '',
     [switch]$IncludeTools,
     [string]$PythonVenv = 'D:\longshot-tools\venv',
     [string]$PythonHome = 'C:\Program Files\Python314'
@@ -54,8 +57,13 @@ foreach ($dll in 'libc++.dll', 'libunwind.dll') {
 if ($Renderer) {
     if (-not (Test-Path $Renderer)) { throw "no renderer at $Renderer" }
     Copy-Item $Renderer (Join-Path $pkg 'longshot_vk.dll')
-} else {
-    Write-Warning 'no -Renderer: this is a launcher-only package; it cannot render the game'
+}
+if ($RendererD3D12) {
+    if (-not (Test-Path $RendererD3D12)) { throw "no D3D12 renderer at $RendererD3D12" }
+    Copy-Item $RendererD3D12 (Join-Path $pkg 'longshot_d3d12.dll')
+}
+if (-not $Renderer -and -not $RendererD3D12) {
+    Write-Warning 'no -Renderer or -RendererD3D12: this is a launcher-only package; it cannot render the game'
 }
 
 if ($IncludeTools) {
