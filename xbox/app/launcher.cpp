@@ -415,15 +415,18 @@ void play() {
     // (the mode's renderer settings: in the process's environment before the module loads, as its C runtime copies the
     // environment when it starts)
     lx::Mode mode;
+    lx::modules::Renderer renderer;
     {
         std::lock_guard lk(S.m);
-        mode = S.mode;
+        mode = S.mode, renderer = S.renderer;
     }
     const lx::Profile& profile = lx::profile_for(mode, model);
     for (const auto& [name, value] : profile.env)
         SetEnvironmentVariableW(widen(name).c_str(), widen(value).c_str());
     const std::string renderer_cap = std::to_string(lx::renderer_memory_cap_mb(profile, expected_memory_limit));
     SetEnvironmentVariableW(L"RX_VK_MEMORY_MB", widen(renderer_cap).c_str());
+    // (the Renderer row: RX_D3D12 picks the host's Direct3D 12 back end (longshot_d3d12.dll) instead of Vulkan + Dozen)
+    SetEnvironmentVariableW(L"RX_D3D12", renderer == lx::modules::Renderer::d3d12 ? L"1" : L"0");
     // (the package's modules: the renderer, Dozen and the TLS slot; DComp.DLL is the app's own, for Dozen's swap chain)
     static const bool modules_ready = [] {
         lx::modules::Config cfg;
