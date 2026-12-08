@@ -57,6 +57,44 @@ jobs:
           if (-not (Test-Path "$tools\llvm-mingw\bin\clang++.exe")) { throw "no clang++.exe under $tools\llvm-mingw" }
           "TOOLS=$tools" | Out-File -FilePath $env:GITHUB_ENV -Append
 
+      - name: Generate the shaders the renderer embeds (gen-shaders, tools.lock's glslang)
+        shell: pwsh
+        run: |
+          # (nothing compiled is checked in: gpu/vk/shaders/*_spv.h and gen/shaders/ are outputs of gen-shaders, and
+          # the renderer's build reads the first of them. glslang is tools.lock's, whose archive is checked here)
+          $ErrorActionPreference = 'Stop'
+          $glslang = "$env:RUNNER_TEMP\glslang"
+          $zip = "$env:RUNNER_TEMP\glslang.zip"
+          Invoke-WebRequest 'https://github.com/KhronosGroup/glslang/releases/download/16.6.0/glslang-16.6.0-windows-x86_64-release.zip' -OutFile $zip
+          $sha = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          if ($sha -ne '82bf434e69b9bb4829de7e2b4bc2c5e7a7861e53d66cf75e5cc70f5f694a8d9b') { throw "glslang.zip: sha256 $sha is not tools.lock's" }
+          Expand-Archive $zip -DestinationPath $glslang -Force
+          $env:LONGSHOT_GLSLANG = (Get-ChildItem $glslang -Recurse -Filter glslang.exe | Select-Object -First 1).FullName
+          if (-not $env:LONGSHOT_GLSLANG) { throw "no glslang.exe in $glslang" }
+          cargo run -q --locked -p gen-shaders -- all --pinned
+          if ($LASTEXITCODE) { throw "gen-shaders failed ($LASTEXITCODE)" }
+
+      - name: Fetch Intel's XeSS D3D12 and XeLL headers (MIT, not carried in the repository)
+        shell: pwsh
+        run: |
+          # (third_party/xess carries the Vulkan path's MIT headers only; the Direct3D 12 back end's d3d_xess.cpp and
+          # d3d_xell.cpp also include xess_d3d12.h and xell/*.h of the same pinned Intel commit, which are MIT and are
+          # fetched here rather than kept in the repository (third_party/xess/PROVENANCE.md))
+          $ErrorActionPreference = 'Stop'
+          $commit = 'de0fb9c1c510661c571164e1418ceca8101dab69'
+          $files = @(
+            @('inc/xess/xess_d3d12.h', 'e740a3fc97e3e42faf7b3cbf23d64c5484a297e70523fc44b98433d31774fb98'),
+            @('inc/xell/xell.h', 'd6d713a708b546a7189277923f28c9b7f746eb033f1ebc80ba76c9f57a93b398'),
+            @('inc/xell/xell_d3d12.h', 'd948779f3cd9f0e31652377346017b9feffea5d1a64346149c048b218e2bd84b')
+          )
+          foreach ($file in $files) {
+            $dst = Join-Path 'third_party\xess' $file[0].Replace('/', '\')
+            New-Item -ItemType Directory -Force (Split-Path $dst) | Out-Null
+            Invoke-WebRequest "https://raw.githubusercontent.com/intel/xess/$commit/$($file[0])" -OutFile $dst
+            $sha = (Get-FileHash $dst -Algorithm SHA256).Hash.ToLower()
+            if ($sha -ne $file[1]) { throw "$($file[0]): sha256 $sha is not the pinned commit's" }
+          }
+
       - name: Build the D3D12 renderer (longshot_d3d12.dll)
         shell: pwsh
         run: python -I gpu/d3d12/build.py --out xbox\out\renderer-d3d12
