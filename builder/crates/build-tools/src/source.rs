@@ -13,7 +13,12 @@ use std::path::Path;
 
 /// Longshot's repository on the forge, as its API names it (`<it>/archive/<commit>.tar.gz` is the archive; the web
 /// page's own `/archive/` is not served for a commit).
-pub const REPOSITORY: &str = "https://git.magicbean.dev/api/v1/repos/MagicBeanDev/Longshot";
+///
+/// (this build: pointed at the player's own GitHub repo, github.com/Yeetbot159/Longshot-Xbox, so `from-source` takes
+/// its source and its releases from there rather than from the upstream forge. GitHub's archive address is
+/// `github.com/<owner>/<repo>/archive/<commit>.tar.gz`, which redirects to codeload; it answers the same request the
+/// Forgejo form did.)
+pub const REPOSITORY: &str = "https://github.com/Yeetbot159/Longshot-Xbox";
 /// The largest archive taken (Longshot's is about 25 MB).
 pub const MAX_ARCHIVE: u64 = 128 << 20;
 /// The most an archive may unpack to (a gzip bomb stops here; Longshot's tree is about 150 MB).

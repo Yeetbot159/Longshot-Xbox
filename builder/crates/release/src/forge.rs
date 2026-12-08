@@ -28,7 +28,7 @@ pub const ORIGIN: &str = "https://git.magicbean.dev";
 /// Cloudflare's edge in front of its release files and lists.
 pub const CDN: &str = "https://git-cdn.magicbean.dev";
 /// The repository whose releases these are.
-pub const REPO: &str = "MagicBeanDev/Longshot";
+pub const REPO: &str = "Yeetbot159/Longshot-Xbox";
 /// The query that keeps git.magicbean.dev from redirecting a download to the edge.
 pub const NO_REDIRECT: &str = "cdn=0";
 /// The variables that turn the edge off.

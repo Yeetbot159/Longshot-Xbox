@@ -41,7 +41,7 @@ pub const PLATFORMS: [(&str, &str); 2] = [("linux-x64", ""), ("windows-x64", ".e
 /// The release API's default server and repository.
 pub const API: &str = "https://git.magicbean.dev/api/v1";
 /// The repository whose releases are read.
-pub const REPO: &str = "MagicBeanDev/Longshot";
+pub const REPO: &str = "Yeetbot159/Longshot-Xbox";
 
 fn ext(platform: &str) -> &'static str {
     PLATFORMS.iter().find(|(p, _)| *p == platform).map_or("", |(_, e)| e)
