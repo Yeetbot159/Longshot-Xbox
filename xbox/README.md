@@ -22,8 +22,9 @@ The Xbox package never contains the game or anything made from it (CONTRIBUTING.
 An emulator's package ships without games; Longshot's game executable *is* made from the game, so it cannot ship at all.
 The plan is the emulators' arrangement taken one step further:
 
-- **The package** (`.msix`, downloadable, GPL) holds Longshot's host, its renderer, the Direct3D 12 layer and the
-  builder's tools: no game.
+- **The package** (`.msix`, downloadable, GPL) holds Longshot's host, its renderer (the Vulkan back end over Mesa's
+  Dozen, or the native Direct3D 12 back end with Mesa's `spirv_to_dxil.dll` and Windows' `dxil.dll` signer beside it)
+  and, when built with `-IncludeTools`, the builder's tools: no game.
 - **The game module** is built from the player's own copy of the game, on the console itself (below) or on their PC
   with the Longshot Builder, and kept on their USB drive. The app loads it from there with its own loader.
 
@@ -36,6 +37,7 @@ with the controller (D-pad, A):
 | --- | --- |
 | Console | The model, from `GetGamingDeviceModelInformation`, and the memory the console gives the app |
 | Mode | **Auto** (the console's own), **Series S** or **Series X**; written into `longshot_options.ini` in the app's LocalState at once |
+| Renderer | **Vulkan + Dozen** or **D3D12**; a package carrying only one renderer starts on it, and the row stays on what the package has |
 | ROMFS folder | Cycle through detected `romfs\` folders on removable storage, including `Longshot\game\romfs`; press A to rescan |
 | ExeFS folder | Independently cycle through detected `exefs\` folders containing `main`, including `Longshot\game\ExeFS` |
 | Build | Compiles from the selected folders on-console; estimates the build when its tools are unavailable |
