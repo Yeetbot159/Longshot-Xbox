@@ -406,6 +406,10 @@ void run_or_measure_build() {
     S.note(line);
     if (romfs_folder.empty() || exefs_folder.empty()) {
         S.note("Select both a ROMFS folder and an ExeFS folder before building.");
+    } else if (!py_exe.empty() && fs::exists(py_exe, ec)) {
+        S.note("The package's tools are here, but its on-console builder is not: this tree's builder is the Rust "
+               "longshot-builder, and its Xbox module build is not in the launcher yet. Build the game module on a PC "
+               "for now.");
     } else {
         S.note("Build tools (Python and llvm-mingw) were not found in the app or USB drive.");
     }

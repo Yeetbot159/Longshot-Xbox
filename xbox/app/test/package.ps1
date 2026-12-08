@@ -6,6 +6,7 @@ param(
     [string]$Msix = (Join-Path $PSScriptRoot '..\..\out\Longshot.msix'),
     [switch]$D3D12,
     [switch]$Vulkan,
+    [switch]$NoTools,   # (a package built with -NoTools: it has no on-console build tools to check for)
     [string]$Version = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -21,6 +22,10 @@ try {
     $zip.Dispose()
 }
 $required = @('appxmanifest.xml', 'longshot.exe', 'longshot_tls.dll', 'libc++.dll', 'libunwind.dll')
+if (-not $NoTools) {
+    # (the on-console build the Build row runs: a standalone CPython, llvm-mingw, and the sources it compiles)
+    $required += 'tools/python/python.exe', 'tools/llvm-mingw/bin/clang++.exe', 'tools/host/hos.h'
+}
 if ($D3D12) {
     # (the renderer, Mesa's SPIR-V to DXIL compiler it loads, its licence, and Windows' DXIL signer)
     $required += 'longshot_d3d12.dll', 'spirv_to_dxil.dll', 'spirv_to_dxil-LICENSE.txt', 'dxil.dll'

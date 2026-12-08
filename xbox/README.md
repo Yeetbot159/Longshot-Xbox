@@ -24,7 +24,7 @@ The plan is the emulators' arrangement taken one step further:
 
 - **The package** (`.msix`, downloadable, GPL) holds Longshot's host, its renderer (the Vulkan back end over Mesa's
   Dozen, or the native Direct3D 12 back end with Mesa's `spirv_to_dxil.dll` and Windows' `dxil.dll` signer beside it)
-  and, when built with `-IncludeTools`, the builder's tools: no game.
+  and, always (unless `-NoTools`), the on-console build tools: no game.
 - **The game module** is built from the player's own copy of the game, on the console itself (below) or on their PC
   with the Longshot Builder, and kept on their USB drive. The app loads it from there with its own loader.
 

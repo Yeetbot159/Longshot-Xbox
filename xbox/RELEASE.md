@@ -49,6 +49,10 @@ People** in `certlm.msc` after testing if you no longer want to trust packages s
 - The Direct3D 12 package carries what the back end loads beside itself (`third_party/mesa-spirv-to-dxil`'s
   `spirv_to_dxil.dll` and Windows' `dxil.dll` signer), and the launcher's Renderer row starts on **D3D12** when that is
   the only back end the package has, so the console package draws without a renderer to select first.
+- Every package now carries the on-console build tools (a standalone CPython, llvm-mingw, and the `host/` and
+  `third_party/` sources), with the `xbox-lift-fix` lift patch applied, so a player needs no second copy on the USB
+  drive. The Rust builder's Xbox module build is still to be wired into the launcher: until it is, the Build row
+  measures this console and the game module comes from a PC build.
 - The normal builder now routes shader-census and prompt-asset subprocess output to stdout. `--prepare` retains its
   stderr protocol, avoiding the reported PowerShell native-command error during the normal build.
 - The probe records whether the one-byte Device13 heap-import query succeeds, then still tests a full aligned 16 MB

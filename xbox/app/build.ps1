@@ -1,15 +1,18 @@
 # Build the launcher into xbox\out\Longshot.msix (and the certificate beside it), ready for Device Portal.
 #     powershell -ExecutionPolicy Bypass -File xbox\app\build.ps1 [-Version 1.2.3.0] [-Mesa <folder>] [-Mingw <folder>]
 #                                                               [-Renderer <longshot_vk.dll>] [-RendererD3D12 <longshot_d3d12.dll>]
-#                                                               [-Dxil <dxil.dll>] [-IncludeTools]
+#                                                               [-Dxil <dxil.dll>] [-NoTools] [-Builder <longshot-builder.exe>]
 #
 # The package holds what is the same for every player and holds nothing of the game: the launcher, the TLS slot, Mesa's
 # Dozen (vulkan_dzn.dll, dxil.dll: mesa-dist-win's x64 folder), llvm-mingw's C++ runtime (the game module's and the
-# renderer's), and the renderers built for the Xbox (the Vulkan back end over Dozen, LONGSHOT_XBOX=1 RX_VK_ONLY=1; and the
-# native Direct3D 12 back end, gpu/d3d12/build.py), when given. The native back end also needs Mesa's spirv_to_dxil.dll
-# (third_party/mesa-spirv-to-dxil/bin, in the repository) and Windows' DXIL signer dxil.dll beside it: without the first
-# it draws nothing, without the second it cannot make its shader-model 6 pipelines. The launcher's Renderer row picks
-# which renderer the game uses, and its default follows what the package carries.
+# renderer's), the renderers built for the Xbox (the Vulkan back end over Dozen, LONGSHOT_XBOX=1 RX_VK_ONLY=1; and the
+# native Direct3D 12 back end, gpu/d3d12/build.py), when given, and -- always, unless -NoTools -- the tools the app's
+# Build row runs on the console: a standalone CPython, llvm-mingw, the host/ and third_party/ sources, and the patched
+# a64 lift (xbox-lift-fix/), plus the Rust builder (tools/longshot-builder.exe) when -Builder gives one. The native back
+# end also needs Mesa's spirv_to_dxil.dll (third_party/mesa-spirv-to-dxil/bin, in the repository) and Windows' DXIL
+# signer dxil.dll beside it: without the first it draws nothing, without the second it cannot make its shader-model 6
+# pipelines. The launcher's Renderer row picks which renderer the game uses, and its default follows what the package
+# carries.
 param(
     [string]$Version = '1.0.0.0',
     [string]$Mesa = $(if ($env:LONGSHOT_MESA) { $env:LONGSHOT_MESA } else { 'D:\longshot-tools\mesa-eval\x\x64' }),
@@ -17,7 +20,9 @@ param(
     [string]$Renderer = '',
     [string]$RendererD3D12 = '',
     [string]$Dxil = '',
-    [switch]$IncludeTools,
+    [switch]$NoTools,        # (a launcher-only or developers' package: no on-console build tools)
+    [switch]$IncludeTools,   # (older scripts passed this to ask for the tools: they are bundled unless -NoTools)
+    [string]$Builder = '',   # (a Windows longshot-builder.exe, copied into the package as tools/longshot-builder.exe)
     [string]$PythonVenv = 'D:\longshot-tools\venv',
     [string]$PythonHome = 'C:\Program Files\Python314'
 )
@@ -83,19 +88,27 @@ if (-not $Renderer -and -not $RendererD3D12) {
     Write-Warning 'no -Renderer or -RendererD3D12: this is a launcher-only package; it cannot render the game'
 }
 
-if ($IncludeTools) {
-    Write-Host 'Bundling build tools (Python, llvm-mingw, nx2/ scripts) into package...'
+# (the on-console build tools go in every package unless -NoTools: the app's Build row runs them from the package, so a
+# player needs no second copy on their USB drive, and a release without them cannot build the game module at all)
+if ($NoTools) {
+    Write-Warning 'no -NoTools: the package carries no build tools: its Build row can only measure this console'
+} else {
+    Write-Host 'Bundling the on-console build tools (Python, llvm-mingw, host/ and third_party/ sources)...'
     $tools = Join-Path $pkg 'tools'
     New-Item -ItemType Directory -Force $tools | Out-Null
 
     # 1. Standalone Python
     $py = Join-Path $tools 'python'
+    if (-not (Test-Path (Join-Path $PythonHome 'python.exe'))) {
+        throw "no python.exe in $PythonHome (pass -PythonHome, or -NoTools for a package without the build tools)"
+    }
     New-Item -ItemType Directory -Force $py | Out-Null
     Copy-Item (Join-Path $PythonHome 'python.exe') $py
     Copy-Item (Join-Path $PythonHome 'python3*.dll') $py
-    Copy-Item (Join-Path $PythonHome 'vcruntime140*.dll') $py
+    foreach ($dll in Get-ChildItem (Join-Path $PythonHome 'vcruntime140*.dll')) { Copy-Item $dll.FullName $py }
     foreach ($directory in 'DLLs', 'Lib') {
         $source = Join-Path $PythonHome $directory
+        if (-not (Test-Path $source)) { throw "no $directory in $PythonHome (pass -PythonHome, or -NoTools)" }
         $destination = Join-Path $py $directory
         New-Item -ItemType Directory -Force $destination | Out-Null
         Copy-Item -Recurse -Force (Join-Path $source '*') $destination
@@ -113,11 +126,27 @@ if ($IncludeTools) {
         $p = Join-Path $Mingw $sub
         if (Test-Path $p) { Copy-Item -Recurse $p (Join-Path $m $sub) }
     }
+    if (-not (Test-Path (Join-Path $m 'bin\clang++.exe'))) { throw "no clang++.exe in $Mingw (pass -Mingw, or -NoTools)" }
 
-    # 3. Source scripts and runtime shim
-    foreach ($dir in 'nx2', 'host', 'third_party') {
+    # 3. The sources the build compiles and the lift's patch
+    foreach ($dir in 'host', 'third_party') {
         $p = Join-Path $RepoRoot $dir
-        if (Test-Path $p) { Copy-Item -Recurse $p (Join-Path $tools $dir) }
+        if (-not (Test-Path $p)) { throw "no $dir in the checkout (the build compiles it: pass -NoTools to leave it out)" }
+        Copy-Item -Recurse $p (Join-Path $tools $dir)
+    }
+    $lift = Join-Path $tools 'third_party\a64-kit\lift\a64_lift.py'
+    $lift_fix = Join-Path $RepoRoot 'xbox-lift-fix\a64_lift.py'
+    if ((Test-Path $lift) -and (Test-Path $lift_fix)) {
+        Copy-Item $lift_fix $lift -Force
+        Write-Host 'applied xbox-lift-fix/a64_lift.py over the package''s a64 lift'
+    }
+    # 4. The Rust builder, when one is given (the direction the on-console build goes: it replaces the Python builder)
+    if ($Builder) {
+        if (-not (Test-Path $Builder)) { throw "no builder at $Builder" }
+        Copy-Item $Builder (Join-Path $tools 'longshot-builder.exe')
+        Write-Host 'bundled longshot-builder.exe'
+    } elseif (-not (Test-Path (Join-Path $tools 'nx2\make_game.py'))) {
+        Write-Warning 'this package has no on-console builder script (nx2/make_game.py is not in this tree, and no -Builder was given): its Build row can only measure this console'
     }
     Write-Host 'Tool bundling completed.'
 }

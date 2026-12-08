@@ -115,7 +115,9 @@ jobs:
             $version = "$($Matches[1]).$($Matches[2]).$($Matches[3]).0"
           }
           Write-Host "package version $version (tag $tag)"
-          powershell -ExecutionPolicy Bypass -File xbox\app\build.ps1 -RendererD3D12 xbox\out\renderer-d3d12\longshot_d3d12.dll -Version $version
+          # (-PythonHome: the setup-python install the package's on-console build tools are bundled from; the package
+          # always carries them (build.ps1 bundles unless -NoTools))
+          powershell -ExecutionPolicy Bypass -File xbox\app\build.ps1 -RendererD3D12 xbox\out\renderer-d3d12\longshot_d3d12.dll -Version $version -PythonHome "$env:pythonLocation"
         env:
           LONGSHOT_MINGW: ${{ env.TOOLS }}\llvm-mingw
 
