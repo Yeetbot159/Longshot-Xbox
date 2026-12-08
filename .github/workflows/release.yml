@@ -19,10 +19,16 @@ jobs:
         with:
           python-version: '3.14'
 
+      # (first, so a broken launcher fails before the minutes the builds take; it needs only Visual Studio's cl)
+      - name: Test the launcher's portable parts
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File xbox\app\test\run.ps1
+
       - name: Fetch the build tools (llvm-mingw + the CPM headers) and DirectX-Headers
         shell: pwsh
         run: |
           # (same archives tools.lock names; installed by "longshot-builder dev tools install" locally)
+          $ErrorActionPreference = 'Stop'
           $tools = "$env:RUNNER_TEMP\tools"
           New-Item -ItemType Directory -Force $tools | Out-Null
           $mingw = "https://git-cdn.magicbean.dev/api/packages/MagicBeanDev/generic/llvm-mingw-windows-x64/20261104-x64-2/3921fc3af9963c1f3d8bbf149972bc43b33bed498f1d75d2ad1a8c3c548d3aab-llvm-mingw.tar.zst"
@@ -30,12 +36,25 @@ jobs:
           Invoke-WebRequest $mingw -OutFile "$tools\llvm-mingw.tar.zst"
           Invoke-WebRequest $cpm -OutFile "$tools\cpm.tar.zst"
           pip install zstandard
-          python -c "import zstandard,sys; [zstandard.ZstdDecompressor().copy_stream(open(i,'rb'), open(o,'wb')) for i,o in [('$tools\llvm-mingw.tar.zst','$tools\llvm-mingw.tar'),('$tools\cpm.tar.zst','$tools\cpm.tar')]]"
-          tar -xf "$tools\llvm-mingw.tar" -C $tools
-          tar -xf "$tools\cpm.tar" -C $tools
+          # (the folder reaches Python through the environment: written into a '-c' string, its backslashes are escapes
+          # ('\t' a tab, '\a' a bell), so Python could not open the archives and neither tar nor the build ever had a
+          # compiler. A failing command here stops the step: PowerShell does not by itself)
+          $env:LONGSHOT_TOOLS = $tools
+          python -c "import os,zstandard; d=os.environ['LONGSHOT_TOOLS']; [zstandard.ZstdDecompressor().copy_stream(open(os.path.join(d,i),'rb'),open(os.path.join(d,o),'wb')) for i,o in [('llvm-mingw.tar.zst','llvm-mingw.tar'),('cpm.tar.zst','cpm.tar')]]"
+          if ($LASTEXITCODE) { throw "decompressing the tools failed ($LASTEXITCODE)" }
+          # (each archive holds bin/, include/, ... or spirv-headers/, not a folder of its own: unless each unpacks into its
+          # own folder, llvm-mingw's clang++ lands in $tools itself and the build name below finds nothing)
+          New-Item -ItemType Directory -Force "$tools\llvm-mingw", "$tools\cpm" | Out-Null
+          tar -xf "$tools\llvm-mingw.tar" -C "$tools\llvm-mingw"
+          if ($LASTEXITCODE) { throw "llvm-mingw did not unpack ($LASTEXITCODE)" }
+          tar -xf "$tools\cpm.tar" -C "$tools\cpm"
+          if ($LASTEXITCODE) { throw "the CPM packages did not unpack ($LASTEXITCODE)" }
           # (Microsoft's DirectX-Headers, not in tools.lock)
           git clone --depth 1 --filter=blob:none --sparse https://github.com/microsoft/DirectX-Headers.git "$tools\directx-headers"
+          if ($LASTEXITCODE) { throw "DirectX-Headers did not clone ($LASTEXITCODE)" }
           git -C "$tools\directx-headers" sparse-checkout set include
+          if ($LASTEXITCODE) { throw "DirectX-Headers did not check out its include folder ($LASTEXITCODE)" }
+          if (-not (Test-Path "$tools\llvm-mingw\bin\clang++.exe")) { throw "no clang++.exe under $tools\llvm-mingw" }
           "TOOLS=$tools" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Build the D3D12 renderer (longshot_d3d12.dll)
@@ -53,6 +72,7 @@ jobs:
           LONGSHOT_MINGW: ${{ env.TOOLS }}\llvm-mingw
 
       - name: Create the release
+        if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           body_path: xbox/RELEASE.md
