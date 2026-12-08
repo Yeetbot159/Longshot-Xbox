@@ -35,6 +35,24 @@ inline Renderer renderer_from_settings_key(const std::string& key) { return key 
 inline const wchar_t* renderer_env_value(Renderer r) { return r == Renderer::d3d12 ? L"1" : L"0"; }
 inline const char* renderer_display_name(Renderer r) { return r == Renderer::d3d12 ? "D3D12" : "Vulkan + Dozen"; }
 
+// What a package carries: has_vulkan is longshot_vk.dll with vulkan_dzn.dll beside it, has_d3d12 is longshot_d3d12.dll.
+inline bool renderer_in_package(Renderer r, bool has_vulkan, bool has_d3d12) {
+    return r == Renderer::d3d12 ? has_d3d12 : has_vulkan;
+}
+
+// The renderer a package starts with, and what the Renderer row may move to. A package built for the Direct3D 12 back
+// end alone (the release workflow's: the native back end needs no Vulkan ICD) starts on D3D12 even though the launcher's
+// old default was Vulkan + Dozen, and the row does not offer a renderer whose DLLs are not there. A package with both
+// keeps the player's saved choice; one with neither keeps the old default and says so when the game starts.
+inline Renderer renderer_for_package(Renderer saved, bool has_vulkan, bool has_d3d12) {
+    if (renderer_in_package(saved, has_vulkan, has_d3d12)) return saved;
+    return has_d3d12 && !has_vulkan ? Renderer::d3d12 : Renderer::vulkan_dozen;
+}
+inline Renderer renderer_toggle(Renderer chosen, bool has_vulkan, bool has_d3d12) {
+    const Renderer other = chosen == Renderer::d3d12 ? Renderer::vulkan_dozen : Renderer::d3d12;
+    return renderer_in_package(other, has_vulkan, has_d3d12) ? other : chosen;
+}
+
 struct Config {
     std::wstring folder;                              // the package's folder: longshot_vk.dll, longshot_d3d12.dll, vulkan_dzn.dll, longshot_tls.dll
     std::wstring local_state;                         // Mesa's cache path for SHGetFolderPathA(CSIDL_LOCAL_APPDATA)

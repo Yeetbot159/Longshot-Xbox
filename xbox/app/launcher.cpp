@@ -137,7 +137,22 @@ struct State {
 
 State S;
 fs::path local_folder;
+fs::path package_folder;
+bool g_has_vulkan = true, g_has_d3d12 = false;   // (what the installed package carries; detect_package_renderers sets them)
 std::atomic<bool> g_playing{false};
+
+// (the package the app runs from: the renderer row's choices and its default follow what is actually in it, so a package
+// built for the Direct3D 12 back end alone starts on D3D12 and offers no Vulkan the console has no Dozen for)
+void detect_package_renderers() {
+    std::error_code ec;
+    try {
+        package_folder = fs::path(winrt::Windows::ApplicationModel::Package::Current().InstalledLocation().Path().c_str());
+    } catch (...) {
+        package_folder.clear();
+    }
+    g_has_vulkan = fs::exists(package_folder / "longshot_vk.dll", ec) && fs::exists(package_folder / "vulkan_dzn.dll", ec);
+    g_has_d3d12 = fs::exists(package_folder / "longshot_d3d12.dll", ec);
+}
 
 fs::path drive_of(const fs::path& p) {
     std::lock_guard lk(S.m);
@@ -453,6 +468,13 @@ void play() {
         std::lock_guard lk(S.m);
         mode = S.mode, renderer = S.renderer;
     }
+    // (if this package does not carry the selected renderer, start with the one it does: the game has no second chance)
+    const lx::modules::Renderer in_package = lx::modules::renderer_for_package(renderer, g_has_vulkan, g_has_d3d12);
+    if (in_package != renderer) {
+        renderer = in_package;
+        S.note(std::string("The selected renderer is not in this package: starting with ") +
+               lx::modules::renderer_display_name(renderer) + ".");
+    }
     const lx::Profile& profile = lx::profile_for(mode, model);
     for (const auto& [name, value] : profile.env)
         SetEnvironmentVariableW(widen(name).c_str(), widen(value).c_str());
@@ -463,7 +485,8 @@ void play() {
     // (the package's modules: the renderer, Dozen and the TLS slot; DComp.DLL is the app's own, for Dozen's swap chain)
     static const bool modules_ready = [] {
         lx::modules::Config cfg;
-        cfg.folder = std::wstring(winrt::Windows::ApplicationModel::Package::Current().InstalledLocation().Path());
+        cfg.folder = package_folder.empty() ? std::wstring(winrt::Windows::ApplicationModel::Package::Current().InstalledLocation().Path())
+                                            : package_folder.wstring();
         cfg.local_state = local_folder.wstring();
         cfg.log = [](const std::string& s) {
             OutputDebugStringA((s + "\n").c_str());
@@ -573,6 +596,19 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
         } catch (...) {}
         std::string wanted_romfs, wanted_exefs;
         load_settings(wanted_romfs, wanted_exefs);
+        // (the renderer's default is the package's: a release built for the Direct3D 12 back end alone must not start on
+        // Vulkan + Dozen, whose DLLs it does not carry)
+        detect_package_renderers();
+        {
+            std::lock_guard lk(S.m);
+            const lx::modules::Renderer saved = S.renderer;
+            S.renderer = lx::modules::renderer_for_package(saved, g_has_vulkan, g_has_d3d12);
+            if (S.renderer != saved)
+                S.notes.push_back("This package carries the " +
+                                  std::string(S.renderer == lx::modules::Renderer::d3d12 ? "Direct3D 12 back end only"
+                                                                                        : "Vulkan back end") +
+                                  ": the Renderer row is " + lx::modules::renderer_display_name(S.renderer) + ".");
+        }
         S.model = read_model();
         try { S.memory_limit = winrt::Windows::System::MemoryManager::AppMemoryUsageLimit(); } catch (...) {}
         try { S.expected_memory_limit = winrt::Windows::System::MemoryManager::ExpectedAppMemoryUsageLimit(); } catch (...) {}
@@ -608,7 +644,7 @@ private:
         } else if (row_ == kRenderer) {
             {
                 std::lock_guard lk(S.m);
-                S.renderer = S.renderer == lx::modules::Renderer::vulkan_dozen ? lx::modules::Renderer::d3d12 : lx::modules::Renderer::vulkan_dozen;
+                S.renderer = lx::modules::renderer_toggle(S.renderer, g_has_vulkan, g_has_d3d12);
             }
             save_settings();
         } else if (row_ == kRomfs || row_ == kExefs) {
@@ -689,7 +725,10 @@ private:
             return {"Graphics profile", std::string(p.name) + ": " + p.summary + "."};
         case kRenderer:
             return {"Renderer", std::string(lx::modules::renderer_display_name(S.renderer)) +
-                                    " is the game module's graphics back end. The module must be built for the same one."};
+                                    " is the game module's graphics back end; the module must be built for the same one. " +
+                                    (g_has_vulkan && g_has_d3d12 ? "This package carries both."
+                                     : g_has_d3d12           ? "This package carries the Direct3D 12 back end."
+                                                             : "This package carries Vulkan + Dozen.")};
         case kRomfs:
             return {"ROMFS folder", folder(S.romfs_folders, S.romfs) + "  Left and right choose another; A rescans."};
         case kExefs:

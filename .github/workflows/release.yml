@@ -119,6 +119,12 @@ jobs:
         env:
           LONGSHOT_MINGW: ${{ env.TOOLS }}\llvm-mingw
 
+      # (a package that would start with nothing to draw with fails here, not on a console: the renderer, Mesa's
+      # spirv_to_dxil.dll it loads, its licence and Windows' dxil.dll signer are all in it, and the manifest is YeetShot's)
+      - name: Check the package carries what the console needs
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File xbox\app\test\package.ps1 -Msix xbox\out\Longshot.msix -D3D12
+
       - name: Create the release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2

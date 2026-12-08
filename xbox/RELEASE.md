@@ -46,6 +46,9 @@ People** in `certlm.msc` after testing if you no longer want to trust packages s
 - The launcher's screen has a new look: a title area with the console, framed rows whose value sits right and whose
   focused one is lifted in the accent colour, a guide, a status line and an activity list, and a footer with the
   controller's keys and the package's version.
+- The Direct3D 12 package carries what the back end loads beside itself (`third_party/mesa-spirv-to-dxil`'s
+  `spirv_to_dxil.dll` and Windows' `dxil.dll` signer), and the launcher's Renderer row starts on **D3D12** when that is
+  the only back end the package has, so the console package draws without a renderer to select first.
 - The normal builder now routes shader-census and prompt-asset subprocess output to stdout. `--prepare` retains its
   stderr protocol, avoiding the reported PowerShell native-command error during the normal build.
 - The probe records whether the one-byte Device13 heap-import query succeeds, then still tests a full aligned 16 MB

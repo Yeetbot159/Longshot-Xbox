@@ -72,6 +72,25 @@ int main() {
     CHECK(std::string(lx::modules::renderer_display_name(lx::modules::Renderer::d3d12)) == "D3D12" &&
               std::string(lx::modules::renderer_display_name(lx::modules::Renderer::vulkan_dozen)) == "Vulkan + Dozen",
           "the Renderer row's two names");
+
+    // (the package decides: a release built for the Direct3D 12 back end alone must start on D3D12, and offer no renderer
+    // whose DLLs it does not carry; one with both keeps the player's saved choice)
+    using lx::modules::Renderer;
+    const Renderer d3d = Renderer::d3d12, vk = Renderer::vulkan_dozen;
+    CHECK(lx::modules::renderer_for_package(vk, false, true) == d3d &&
+              lx::modules::renderer_for_package(d3d, false, true) == d3d &&
+              lx::modules::renderer_for_package(vk, true, false) == vk &&
+              lx::modules::renderer_for_package(d3d, true, false) == vk,
+          "a package with one renderer starts on it, whatever was saved");
+    CHECK(lx::modules::renderer_for_package(d3d, true, true) == d3d && lx::modules::renderer_for_package(vk, true, true) == vk,
+          "a package with both keeps the saved renderer");
+    CHECK(lx::modules::renderer_for_package(d3d, false, false) == vk,
+          "a package with neither keeps the old Vulkan default (and Play says so)");
+    CHECK(lx::modules::renderer_toggle(vk, false, true) == d3d && lx::modules::renderer_toggle(d3d, false, true) == d3d &&
+              lx::modules::renderer_toggle(d3d, true, false) == vk && lx::modules::renderer_toggle(vk, true, false) == vk,
+          "the Renderer row does not move to a renderer the package lacks");
+    CHECK(lx::modules::renderer_toggle(vk, true, true) == d3d && lx::modules::renderer_toggle(d3d, true, true) == vk,
+          "with both renderers the row switches and switches back");
     CHECK(lx::series_s().memory_mb < lx::series_x().memory_mb && lx::series_s().compile_jobs < lx::series_x().compile_jobs,
           "the Series S asks for less than the Series X");
     CHECK(lx::series_s().memory_mb == 5120 && lx::series_s().renderer_memory_mb == 2048 && lx::series_s().compile_jobs == 1 &&

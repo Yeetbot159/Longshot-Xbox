@@ -1,17 +1,22 @@
 # Build the launcher into xbox\out\Longshot.msix (and the certificate beside it), ready for Device Portal.
 #     powershell -ExecutionPolicy Bypass -File xbox\app\build.ps1 [-Version 1.2.3.0] [-Mesa <folder>] [-Mingw <folder>]
 #                                                               [-Renderer <longshot_vk.dll>] [-RendererD3D12 <longshot_d3d12.dll>]
+#                                                               [-Dxil <dxil.dll>] [-IncludeTools]
 #
 # The package holds what is the same for every player and holds nothing of the game: the launcher, the TLS slot, Mesa's
 # Dozen (vulkan_dzn.dll, dxil.dll: mesa-dist-win's x64 folder), llvm-mingw's C++ runtime (the game module's and the
 # renderer's), and the renderers built for the Xbox (the Vulkan back end over Dozen, LONGSHOT_XBOX=1 RX_VK_ONLY=1; and the
-# native Direct3D 12 back end, gpu/d3d12/build.py), when given. The launcher's Renderer row picks which the game uses.
+# native Direct3D 12 back end, gpu/d3d12/build.py), when given. The native back end also needs Mesa's spirv_to_dxil.dll
+# (third_party/mesa-spirv-to-dxil/bin, in the repository) and Windows' DXIL signer dxil.dll beside it: without the first
+# it draws nothing, without the second it cannot make its shader-model 6 pipelines. The launcher's Renderer row picks
+# which renderer the game uses, and its default follows what the package carries.
 param(
     [string]$Version = '1.0.0.0',
     [string]$Mesa = $(if ($env:LONGSHOT_MESA) { $env:LONGSHOT_MESA } else { 'D:\longshot-tools\mesa-eval\x\x64' }),
     [string]$Mingw = $(if ($env:LONGSHOT_MINGW) { $env:LONGSHOT_MINGW } else { 'D:\longshot-tools\llvm-mingw-20261104-ucrt-x86_64' }),
     [string]$Renderer = '',
     [string]$RendererD3D12 = '',
+    [string]$Dxil = '',
     [switch]$IncludeTools,
     [string]$PythonVenv = 'D:\longshot-tools\venv',
     [string]$PythonHome = 'C:\Program Files\Python314'
@@ -62,6 +67,17 @@ if ($Renderer) {
 if ($RendererD3D12) {
     if (-not (Test-Path $RendererD3D12)) { throw "no D3D12 renderer at $RendererD3D12" }
     Copy-Item $RendererD3D12 (Join-Path $pkg 'longshot_d3d12.dll')
+    # (the Direct3D 12 back end loads Mesa's spirv_to_dxil.dll from beside itself: in the repository, its bytes pinned by
+    # third_party/mesa-spirv-to-dxil/PROVENANCE.md. It is carried with Mesa's licence beside it)
+    $spirv = Join-Path $RepoRoot 'third_party\mesa-spirv-to-dxil\bin\spirv_to_dxil.dll'
+    if (-not (Test-Path $spirv)) { throw "no Mesa spirv_to_dxil.dll at $spirv (the Direct3D 12 back end draws nothing without it)" }
+    Copy-Item $spirv $pkg
+    Copy-Item (Join-Path $RepoRoot 'third_party\mesa-spirv-to-dxil\LICENSE') (Join-Path $pkg 'spirv_to_dxil-LICENSE.txt')
+    # (Windows' DXIL signer, which the D3D12 runtime loads to sign Mesa's DXIL: the Windows SDK's Redist ships it, and on
+    # a console it has nowhere else to come from, so it goes beside the renderer)
+    $signer = if ($Dxil) { $Dxil } else { Join-Path (Split-Path (Split-Path (Split-Path (Get-SdkBin)))) 'Redist\D3D\x64\dxil.dll' }
+    if (-not (Test-Path $signer)) { throw "no dxil.dll at $signer (pass -Dxil, or install the Windows SDK's Redist\D3D\x64)" }
+    Copy-Item $signer $pkg
 }
 if (-not $Renderer -and -not $RendererD3D12) {
     Write-Warning 'no -Renderer or -RendererD3D12: this is a launcher-only package; it cannot render the game'
