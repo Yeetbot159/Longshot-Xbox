@@ -196,9 +196,27 @@ void scan_drives(const std::string& wanted_romfs, const std::string& wanted_exef
         }
         if (drives.empty() && GetFileAttributesW(L"E:\\") != INVALID_FILE_ATTRIBUTES) drives.emplace_back(L"E:\\");
     }
+    // (a PC, for the local test: no removable drives and no Xbox mount, so scan the fixed drives too; the game folders are
+    // expected at <drive>\Longshot\game\romfs and <drive>\Longshot\game\ExeFS)
+    if (drives.empty()) {
+        DWORD bits = GetLogicalDrives();
+        for (int d = 0; d < 26; ++d) {
+            if (!(bits & (1 << d))) continue;
+            std::wstring root = std::wstring(1, wchar_t('A' + d)) + L":\\";
+            if (GetDriveTypeW(root.c_str()) == DRIVE_FIXED) drives.emplace_back(root);
+        }
+    }
     auto romfs_folders = lx::find_romfs_folders(drives);
     auto exefs_folders = lx::find_exefs_folders(drives);
     const size_t romfs_count = romfs_folders.size(), exefs_count = exefs_folders.size();
+    {   // (debug: what the scan saw, for the local PC test)
+        std::string dbg = "drives:";
+        for (auto& d : drives) dbg += " " + narrow(d.wstring());
+        dbg += " | romfs=" + std::to_string(romfs_count) + " exefs=" + std::to_string(exefs_count);
+        for (auto& f : romfs_folders) dbg += "\n  romfs: " + narrow(f.folder.wstring());
+        for (auto& f : exefs_folders) dbg += "\n  exefs: " + narrow(f.folder.wstring());
+        write_file(local_folder / "scan-debug.txt", dbg);
+    }
     int romfs = -1, exefs = -1;
     for (size_t i = 0; i < romfs_folders.size(); ++i)
         if (!wanted_romfs.empty() && narrow(romfs_folders[i].folder.wstring()) == wanted_romfs) romfs = int(i);
@@ -228,6 +246,7 @@ void scan_drives(const std::string& wanted_romfs, const std::string& wanted_exef
                ? "No game folders found. Expected Longshot\\game\\romfs and "
                  "Longshot\\game\\ExeFS\\main; press A to rescan."
                : "Found " + std::to_string(romfs_count) + " ROMFS and " + std::to_string(exefs_count) + " ExeFS folder(s).");
+    save_settings();   // (persist the first scan's selection, so the folders show up on relaunch too)
 }
 
 void run_or_measure_build() {

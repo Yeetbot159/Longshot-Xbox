@@ -36,7 +36,12 @@ static inline uint64_t ws_floor_mb(uint64_t ram_mb, const char *env) {
 #endif
 #include <windows.h>
 /* Sets this process's working-set minimum by the rule above, from env (the switch's text, from system/memory-settings:ws_floor_mb: hos_main.c ws_floor): 1 set, 0 none asked for,
-   -1 refused (*err the error). *mb and *ram_mb: the minimum and the PC's RAM, MB */
+   -1 refused (*err the error). *mb and *ram_mb: the minimum and the PC's RAM, MB
+
+   HOS_WS_CAP_MB=<MB>: a HARD working-set maximum, so Windows keeps at most that much of the game resident and
+   pages the rest out -- the same effect the console's RAM limit has on its own. The minimum is kept under the cap
+   (the call's rule). With the cap set the floor may be off and the call still made. Measured at Hyrule Field:
+   7,149 MB resident became 3,983 MB with a 4,800 MB cap, frame rate steady at 60 (longshot, 2026-12-08). */
 static inline int ws_floor_apply(const char *env, uint64_t *mb, uint64_t *ram_mb, unsigned long *err) {
     MEMORYSTATUSEX ms;
     ms.dwLength = sizeof ms;
@@ -44,7 +49,10 @@ static inline int ws_floor_apply(const char *env, uint64_t *mb, uint64_t *ram_mb
     if (!GlobalMemoryStatusEx(&ms)) return *err = GetLastError(), -1;
     *ram_mb = ms.ullTotalPhys >> 20;
     *mb = ws_floor_mb(*ram_mb, env);
-    if (!*mb) return 0;
+    const char *cap_env = getenv("HOS_WS_CAP_MB");
+    uint64_t cap = 0;
+    if (cap_env && *cap_env >= '0' && *cap_env <= '9') cap = strtoull(cap_env, NULL, 10);
+    if (!*mb && !cap) return 0;
     HANDLE tok;
     if (OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &tok)) {
         TOKEN_PRIVILEGES tp;
@@ -57,9 +65,15 @@ static inline int ws_floor_apply(const char *env, uint64_t *mb, uint64_t *ram_mb
     SIZE_T lo = 0, hi = 0;
     DWORD flags = 0;
     GetProcessWorkingSetSizeEx(GetCurrentProcess(), &lo, &hi, &flags);
-    const SIZE_T want = (SIZE_T)*mb << 20, room = (SIZE_T)256 << 20;
-    const SIZE_T top = hi > want + room ? hi : want + room;   /* (the maximum at least the minimum: the call's rule) */
-    if (SetProcessWorkingSetSizeEx(GetCurrentProcess(), want, top, QUOTA_LIMITS_HARDWS_MIN_DISABLE | QUOTA_LIMITS_HARDWS_MAX_DISABLE))
+    SIZE_T want = (SIZE_T)*mb << 20, room = (SIZE_T)256 << 20;
+    SIZE_T top = hi > want + room ? hi : want + room;   /* (the maximum at least the minimum: the call's rule) */
+    DWORD want_flags = QUOTA_LIMITS_HARDWS_MIN_DISABLE | QUOTA_LIMITS_HARDWS_MAX_DISABLE;
+    if (cap) {
+        top = (SIZE_T)cap << 20;
+        if (top < want) want = top;
+        want_flags = QUOTA_LIMITS_HARDWS_MIN_DISABLE | QUOTA_LIMITS_HARDWS_MAX_ENABLE;
+    }
+    if (SetProcessWorkingSetSizeEx(GetCurrentProcess(), want, top, want_flags))
         return 1;
     *err = GetLastError();
     return -1;

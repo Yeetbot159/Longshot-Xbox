@@ -41,6 +41,11 @@ uint64_t hos_hostcall(const char *name, HostFn fn, void *user) {
     calls[i].user = user;
     snprintf(calls[i].name, sizeof calls[i].name, "%s", name);
     ReleaseSRWLockExclusive(&lock);
+    if (env_on("HOS_HOSTCALL_LOG")) {
+        static uint64_t base;
+        if (!base) base = (uint64_t)(uintptr_t)GetModuleHandleA(NULL);
+        hos_log("hostcall: %s @ +%#llx", calls[i].name, (unsigned long long)((uint64_t)(uintptr_t)fn - base));
+    }
     return HOS_HOSTCALL_BASE + 16ULL * i;
 }
 
@@ -55,6 +60,15 @@ uint64_t hos_hostcall_target(uint64_t addr, HostFn *fn, void **user) {
 const char *hos_hostcall_name(uint64_t addr) {
     uint64_t i = (addr - HOS_HOSTCALL_BASE) / 16;
     return addr >= HOS_HOSTCALL_BASE && i < (uint64_t)ncalls ? calls[i].name : NULL;
+}
+
+/* (longshot) the name of a host call whose C function is `fn` (a host address, as a crash's backtrace gives): the
+   reverse of hos_hostcall_name, for the crash handler to name the faulting NVN function. NULL when it is no host call's. */
+const char *hos_hostcall_name_by_fn(uint64_t fn) {
+    if (fn < (uint64_t)HOS_HOSTCALL_BASE) return NULL;
+    for (LONG i = 0; i < ncalls; i++)
+        if ((uint64_t)(uintptr_t)calls[i].fn == fn) return calls[i].name;
+    return NULL;
 }
 
 /* rt/a64_rt.c a64_lookup: a host call without user data as a plain function, called as fn(c) (its user argument, which
@@ -128,6 +142,11 @@ void hos_hle_counted(HleCount *h, void (*fn)(Ctx *c), Ctx *c) {
         HleCount *head;
         do h->next = head = __atomic_load_n(&hos_hle_list, __ATOMIC_ACQUIRE);
         while (InterlockedCompareExchangePointer((PVOID volatile *)&hos_hle_list, h, head) != head);
+        if (env_on("HOS_HOSTCALL_LOG")) {
+            static uint64_t hle_base;
+            if (!hle_base) hle_base = (uint64_t)(uintptr_t)GetModuleHandleA(NULL);
+            hos_log("hle: %s @ +%#llx", h->name, (unsigned long long)((uint64_t)(uintptr_t)fn - hle_base));
+        }
     }
     InterlockedIncrement(&h->calls);
     fn(c);
