@@ -604,6 +604,7 @@ void present(const nvn_tex* t, const int crop[4]) {
         draws_frame_end();
         pools_present(number);   // (the pools opened in place the game freed retired, those retired long enough closed)
         textures_frame(number);
+        ws_trim_present((uint64_t)number);   // (RX_D3D12_WS_TRIM_MB)
         targets_pressure(number);   // (the finalized textures' render targets, while VRAM is short)
         diag_present(number, draw_log_frame());   // (the GPU times; RX_D3D12_PIX and RX_D3D12_RENDERDOC's captures)
         work_add(kWorkFrameEnd, work_clock() - end_at);

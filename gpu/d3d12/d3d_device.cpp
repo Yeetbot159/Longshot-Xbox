@@ -66,9 +66,10 @@ struct LeanBudget {
 };
 constexpr LeanBudget kLeanBudgets[] = {
     {"RX_D3D12_TEXTURE_BUDGET_MB", 3072},   // (the sampled textures held: 11000-ish by the card, measured 5.4 GB at Market)
-    {"RX_D3D12_MIRROR_MB", 256},            // (GPU-visible copies of guest pools: 1,536 by default, ~600 MB at Market)
-    {"RX_D3D12_TARGET_POOL_MB", 128},       // (render targets kept: 256 by default)
-    {"RX_D3D12_PIPELINE_STORE_MB", 1024},   // (the pipeline store: 4,096 by default)
+    {"RX_D3D12_MIRROR_MB", 128},            // (GPU-visible copies of guest pools: 1,536 by default, ~600 MB at Market)
+    {"RX_D3D12_TARGET_POOL_MB", 64},        // (render targets kept: 256 by default)
+    {"RX_D3D12_PIPELINE_STORE_MB", 512},    // (the pipeline store: 4,096 by default)
+    {"RX_D3D12_WS_TRIM_MB", 4000},          // (the working set kept under a ceiling: off by default; d3d_texture.cpp ws_trim_present)
 };
 /// The lean mode's value for `name`, or -1 when the mode is off or the name has no lean budget.
 int lean_int(const char* name) {
@@ -77,7 +78,7 @@ int lean_int(const char* name) {
         const bool v = e && *e && strcmp(e, "0") != 0;
         if (v)
             logf("d3d12: lean memory (RX_D3D12_LEAN_MEMORY): the texture, mirror, target-pool and pipeline-store budgets at the "
-                 "small-machine values unless a switch of their own is set");
+                 "small-machine values, and the working set kept under 4,000 MB, unless a switch of its own is set");
         return v;
     }();
     if (!on) return -1;

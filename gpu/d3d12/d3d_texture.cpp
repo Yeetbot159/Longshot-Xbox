@@ -2442,6 +2442,60 @@ void targets_dead(uint64_t now, uint64_t done, const uint64_t signaled_at[64]) {
 int64_t textures_frame_ns() { return st_frame_ns.load(std::memory_order_relaxed); }
 int64_t textures_evicted() { return st_evicted; }
 
+// ---- RX_D3D12_WS_TRIM_MB: the process's working set kept under a ceiling the renderer enforces itself
+
+/// Windows' working-set quota (HOS_WS_CAP_MB, host/ws_floor.h) is a maximum the memory manager only enforces when the system is
+/// short of memory: with RAM free a game grows straight past it (measured on this PC: a 4,000 MB quota, 8,800 MB resident,
+/// 18 GB of RAM free). A player's limit has to hold whatever else the PC is doing, so the renderer can trim itself: every
+/// RX_D3D12_WS_TRIM_PRESENTS presents (120: two seconds at 60) a working set over RX_D3D12_WS_TRIM_MB is trimmed with
+/// EmptyWorkingSet, which drops the pages nothing is using without changing the quota; they fault back in as they are touched.
+/// The cost is the faults after a trim, not lost work. Off unless RX_D3D12_WS_TRIM_MB is set. RX_D3D12_WS_TRIM_PRESENTS=0
+/// trims at every present (the right reading for a measurement, not for play).
+namespace {
+
+/// PROCESS_MEMORY_COUNTERS, x86-64 (psapi.h's), so that nothing of psapi is imported: kernel32's K32* exports are looked up.
+struct WsCounters {
+    unsigned long cb, page_faults;
+    uint64_t peak_ws, ws, quota_peak_paged, quota_paged, quota_peak_nonpaged, quota_nonpaged, pagefile, peak_pagefile;
+};
+using GetWsCountersFn = int(WINAPI*)(void*, WsCounters*, unsigned long);
+using EmptyWsFn = int(WINAPI*)(void*);
+
+template <typename Fn>
+Fn kernel32_fn(const char* name) {
+    HMODULE k = GetModuleHandleA("kernel32.dll");
+    return k ? reinterpret_cast<Fn>(reinterpret_cast<void*>(GetProcAddress(k, name))) : nullptr;
+}
+
+uint64_t working_set_bytes() {
+    static const GetWsCountersFn fn = kernel32_fn<GetWsCountersFn>("K32GetProcessMemoryInfo");
+    if (!fn) return 0;
+    WsCounters c{};
+    c.cb = sizeof c;
+    return fn(GetCurrentProcess(), &c, sizeof c) ? c.ws : 0;
+}
+
+}  // namespace
+
+void ws_trim_present(uint64_t present) {
+    static const int64_t ceiling = (int64_t)std::max(0, env_int("RX_D3D12_WS_TRIM_MB", 0)) << 20;
+    static const int64_t every = std::max(1, env_int("RX_D3D12_WS_TRIM_PRESENTS", 120));
+    if (!ceiling) return;
+    static const EmptyWsFn empty = kernel32_fn<EmptyWsFn>("K32EmptyWorkingSet");
+    static uint64_t calls = 0, trims = 0, before_min = UINT64_MAX, before_max = 0;
+    if (++calls % (uint64_t)every) return;
+    const uint64_t before = working_set_bytes();
+    if (!before) return;
+    before_min = std::min(before_min, before), before_max = std::max(before_max, before);
+    if ((int64_t)before > ceiling && empty && empty(GetCurrentProcess())) {
+        trims++;
+        if (present % 600 == 0)
+            logf("d3d12: working set trimmed (RX_D3D12_WS_TRIM_MB): %llu MB before, %llu MB after; %llu trims, %llu MB the "
+                 "lesser/largest seen", (unsigned long long)(before >> 20), (unsigned long long)(working_set_bytes() >> 20),
+                 (unsigned long long)trims, (unsigned long long)(before_min >> 20), (unsigned long long)(before_max >> 20));
+    }
+}
+
 void textures_frame(int64_t present) {
     struct Timed {
         int64_t t0 = work_clock();

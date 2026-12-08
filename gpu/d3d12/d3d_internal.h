@@ -395,6 +395,10 @@ void texture_stats(int64_t* textures, int64_t* uploads, int64_t* upload_mb, int6
 /// (replay_mu, after each present, its list sent) the sampled textures held to their budget of VRAM: those unused longest go
 void textures_frame(int64_t present);
 int64_t textures_frame_ns();   // (any thread) textures_frame's time, all of it
+/// (replay_mu, after textures_frame) RX_D3D12_WS_TRIM_MB: the process's working set trimmed by EmptyWorkingSet every
+/// RX_D3D12_WS_TRIM_PRESENTS presents when it is over the ceiling. Windows' quota max only trims under memory pressure
+/// (host/ws_floor.h's HOS_WS_CAP_MB), so a player's limit is enforced here instead. Off unless RX_D3D12_WS_TRIM_MB is set
+void ws_trim_present(uint64_t present);
 int64_t textures_evicted();    // (any thread) the textures the budget let go
 std::string textures_line();   // (replay_mu) the sampled textures held, their VRAM, those let go and made again
 /// (replay_mu) the render targets held and their VRAM: those not used lately, those an address's newer target took over from, the

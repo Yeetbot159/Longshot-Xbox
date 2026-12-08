@@ -26,9 +26,11 @@ and `\Shared Usage`).
 | Kokiri Forest | 4,975 MB | 17,731 MB | 8,499 MB | 6,100 MB |
 | Market (again) | 4,817 MB | 16,510 MB | 6,996 MB | 6,100 MB |
 
-* **The 5,000 MB working-set limit holds.** The hard maximum from `HOS_WS_CAP_MB=5000` keeps the
-  working set at or under it (5,000 MB peak in Market, 4.2–5.0 GB across the maps). Pages above it are
-  paged out, not refused; committed memory is what carries the rest.
+* **The 5,000 MB working-set figure is not a limit that holds by itself.** `HOS_WS_CAP_MB` sets the
+  process's working-set *quota maximum*, and Windows only enforces that maximum when the system is short
+  of memory; with RAM free the game grows past it. Measured: with a 4,000 MB quota and 18 GB of RAM free
+  the game reached **8,800 MB** resident; with the same quota while another process held ~4.8 GB, the
+  working set sat exactly at the cap (4,500 MB). So a player's limit needs an active trim: section 1b.
 * **RAM + VRAM as Task Manager shows it** (working set + dedicated VRAM): 15.2 GB at desktop budgets in
   Market; 11.4–13.5 GB at the small-machine budgets (Market 11.5, Hyrule Field 10.8, Kokiri 13.5).
 * **"Shared" as committed + VRAM** (committed private + dedicated + GPU system memory): 33–37 GB at
@@ -54,16 +56,50 @@ and **9 GB is not reachable with switches alone**. The blockers are concrete:
 | switch | default | what it holds |
 |---|---|---|
 | `HOS_MEMORY_MB` | the build's | the guest memory the game is given (heap ≈ 69 % of it) and so most of committed |
-| `HOS_WS_CAP_MB` | off | a hard working-set maximum (`host/ws_floor.h`) |
+| `HOS_WS_CAP_MB` | off | a working-set quota maximum (`host/ws_floor.h`) — enforced by Windows only under memory pressure, so it is not a guarantee on its own |
+| **`RX_D3D12_WS_TRIM_MB`** | off | **new**: the working set the renderer itself keeps under a ceiling: every `RX_D3D12_WS_TRIM_PRESENTS` presents (120) a working set over it is trimmed with `EmptyWorkingSet` (pages not in use dropped, quota untouched, they fault back in). `d3d_texture.cpp` `ws_trim_present`, called from `d3d_present.cpp`'s present path |
 | `RX_D3D12_TEXTURE_BUDGET_MB` | the card's rule (10,925 MB here) | the sampled textures held in VRAM before the longest-unused go |
 | `RX_D3D12_MIRROR_MB` | 1,536 | GPU-visible copies of guest pools (VRAM), held until the pool is freed |
 | `RX_D3D12_TARGET_POOL_MB` | 256 | render targets kept for reuse |
 | `RX_D3D12_PIPELINE_STORE_MB` | 4,096 | the pipeline store's capacity |
 | `RX_D3D12_BOUNCE_CAP_MB` | 16 | the per-frame bounce allocations |
-| **`RX_D3D12_LEAN_MEMORY`** | off | **new**: gives the four budget switches above their small-machine values (texture 3,072, mirror 256, target pool 128, pipeline store 1,024) *when a switch of its own is not set*. Nothing changes unless it is asked for; a switch set by hand still wins. `d3d_device.cpp` `env_int`, the texture budget's own read in `d3d_texture.cpp` |
+| **`RX_D3D12_LEAN_MEMORY`** | off | **new**: gives the budget switches above their small-machine values (texture 3,072, mirror 128, target pool 64, pipeline store 512) and turns on `RX_D3D12_WS_TRIM_MB=4000`, *when a switch of its own is not set*. Nothing changes unless it is asked for; a switch set by hand still wins. `d3d_device.cpp` `env_int`, the texture budget's own read in `d3d_texture.cpp` |
 
 The measured "small machine" row above is what `RX_D3D12_LEAN_MEMORY=1` now does in one switch (it was
 measured by setting the four budgets by hand, which is exactly what the switch expands to).
+
+## 1b. The 10 GB RAM+VRAM target
+
+The player then asked for **RAM + VRAM ≤ 10 GB** (read as working set + dedicated VRAM). The best
+configuration measured, and what it gave on the maps (all on the user's D3D12 build, `HOS_MEMORY_MB=9472`):
+
+    HOS_WS_CAP_MB=4500 RX_D3D12_LEAN_MEMORY=1        (texture 3072, mirror 128, target 64, pipeline 512)
+    RX_D3D12_WS_TRIM_MB=4500 RX_D3D12_WS_TRIM_PRESENTS=60
+
+| map | working set max | dedicated VRAM max | WS + VRAM max | WS + VRAM average |
+|---|---|---|---|---|
+| Market | 4,500 MB | 9,394 MB (map load) | 13.6 GB | 11.7 GB |
+| Hyrule Field | 4,500 MB | 7,547 MB | 12.0 GB | 11.3 GB |
+| Kokiri Forest | 4,482 MB | 7,486 MB | 12.0 GB | 11.2 GB |
+| Market (again) | 4,479 MB | 6,472 MB | 11.0 GB | 11.0 GB |
+
+**10 GB is not reached with switches alone: the best is 11.0–13.6 GB** (average ~11.2–11.7 GB; the
+peaks are the map-load texture uploads). Pushing the budgets lower did not help — texture 2,048 / mirror
+64 / target 32 measured *worse* VRAM (7.3–8.7 GB) because the churn of evicting and re-uploading
+textures costs more than it saves. What stands between the measured 11–13.6 GB and 10 GB:
+
+1. **Dedicated VRAM 6.5–9.4 GB** with a 3 GB sampled-texture budget: the rest is render targets
+   (~0.9 GB live), the 32 MB placed-texture heaps the driver counts (~2.7 GB of which ~0.3 GB free),
+   mirrors, rings and the pipeline store. Reaching ~5 GB VRAM needs renderer changes — a smaller
+   texture-heap block, tighter render-target lifetime, and no VRAM mirrors — not a switch.
+2. **The 4.5 GB working set** is the floor once the game's touched pages are counted; the rest of the
+   total has to come out of VRAM.
+3. The game's **committed** is 15–18 GB and cannot go under 10 GB with `HOS_MEMORY_MB=9472`;
+   `HOS_MEMORY_MB=7168` died at boot. So under the *committed + VRAM* reading, 10 GB is not reachable at
+   all without a much smaller guest memory setting and a game that fits it.
+
+`RX_D3D12_WS_TRIM_MB` is the lever that makes the working-set half of the target a guarantee rather than
+a hope (it trims whatever the system's memory pressure); the VRAM half is the renderer work above.
 
 ## 3. The game's visibility work, and the two D3D12 gaps
 
