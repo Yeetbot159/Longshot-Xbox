@@ -105,7 +105,17 @@ jobs:
 
       - name: Build the launcher + pack + sign (Longshot.msix + cert)
         shell: pwsh
-        run: powershell -ExecutionPolicy Bypass -File xbox\app\build.ps1 -RendererD3D12 xbox\out\renderer-d3d12\longshot_d3d12.dll -Version 0.2.15.0
+        run: |
+          # The package version follows the tag: an `xbox-vX.Y.Z` tag makes version X.Y.Z.0,
+          # so a new tag is an installable update over the last one. (A branch or dispatch
+          # run has no tag and makes a test package.)
+          $tag = "${{ github.ref_name }}"
+          $version = "0.0.1.0"
+          if ($tag -match '^xbox-v(\d+)\.(\d+)\.(\d+)$') {
+            $version = "$($Matches[1]).$($Matches[2]).$($Matches[3]).0"
+          }
+          Write-Host "package version $version (tag $tag)"
+          powershell -ExecutionPolicy Bypass -File xbox\app\build.ps1 -RendererD3D12 xbox\out\renderer-d3d12\longshot_d3d12.dll -Version $version
         env:
           LONGSHOT_MINGW: ${{ env.TOOLS }}\llvm-mingw
 
