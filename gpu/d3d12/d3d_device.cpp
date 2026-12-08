@@ -54,10 +54,46 @@ bool env_on(const char* name) {
     const char* e = getenv(name);
     return e && *e && strcmp(e, "0") != 0;
 }
+/// (RX_D3D12_LEAN_MEMORY) The budget a memory-lean run gives a switch when the switch itself is not set: for a working set
+/// held under HOS_WS_CAP_MB and a committed+VRAM total that a small machine (or a console's shared pool) can take. The
+/// desktop defaults sizes are built for a 16 GB card with RAM to spare; on the Xbox package and for the 5 GB working-set
+/// target they are too much. A switch set by hand still wins over these, and the mode is off unless asked for:
+/// `RX_D3D12_LEAN_MEMORY=1` changes no other build's behaviour.
+namespace {
+struct LeanBudget {
+    const char* name;
+    int mb;
+};
+constexpr LeanBudget kLeanBudgets[] = {
+    {"RX_D3D12_TEXTURE_BUDGET_MB", 3072},   // (the sampled textures held: 11000-ish by the card, measured 5.4 GB at Market)
+    {"RX_D3D12_MIRROR_MB", 256},            // (GPU-visible copies of guest pools: 1,536 by default, ~600 MB at Market)
+    {"RX_D3D12_TARGET_POOL_MB", 128},       // (render targets kept: 256 by default)
+    {"RX_D3D12_PIPELINE_STORE_MB", 1024},   // (the pipeline store: 4,096 by default)
+};
+/// The lean mode's value for `name`, or -1 when the mode is off or the name has no lean budget.
+int lean_int(const char* name) {
+    static const bool on = [] {
+        const char* e = getenv("RX_D3D12_LEAN_MEMORY");
+        const bool v = e && *e && strcmp(e, "0") != 0;
+        if (v)
+            logf("d3d12: lean memory (RX_D3D12_LEAN_MEMORY): the texture, mirror, target-pool and pipeline-store budgets at the "
+                 "small-machine values unless a switch of their own is set");
+        return v;
+    }();
+    if (!on) return -1;
+    for (const LeanBudget& b : kLeanBudgets)
+        if (!strcmp(b.name, name)) return b.mb;
+    return -1;
+}
+}  // namespace
 int env_int(const char* name, int otherwise) {
     const char* e = getenv(name);
-    return e && *e ? atoi(e) : otherwise;
+    if (e && *e) return atoi(e);
+    const int lean = lean_int(name);
+    return lean >= 0 ? lean : otherwise;
 }
+/// (d3d_texture.cpp textures_frame, whose texture budget read getenv itself) The lean mode's texture budget, or `otherwise`
+int env_int_lean(const char* name, int otherwise) { return env_int(name, otherwise); }
 void thread_named(const wchar_t* what) {
     SetThreadDescription(GetCurrentThread(), (std::wstring(L"mkw_vk d3d12 ") + what).c_str());
 }

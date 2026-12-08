@@ -2472,8 +2472,9 @@ void textures_frame(int64_t present) {
         MEMORYSTATUSEX ms{};
         ms.dwLength = sizeof ms;
         if (GlobalMemoryStatusEx(&ms)) ram = ms.ullTotalPhys;
-        const char* e = getenv("RX_D3D12_TEXTURE_BUDGET_MB");
-        budget = e && *e ? (uint64_t)std::max(0, atoi(e)) << 20 : mkwvk::texture_rule::dedicated_bytes(allowed, vram, ram);
+        // (RX_D3D12_LEAN_MEMORY gives it a small-machine value when it is not set itself: d3d_device.cpp env_int)
+        const int mb = env_int_lean("RX_D3D12_TEXTURE_BUDGET_MB", -1);
+        budget = mb >= 0 ? (uint64_t)std::max(0, mb) << 20 : mkwvk::texture_rule::dedicated_bytes(allowed, vram, ram);
         if (budget)
             logf("d3d12: textures: a budget of %llu MB of VRAM (the card's %llu MB, %llu MB allowed): past it, those unused longest go",
                  (unsigned long long)(budget >> 20), (unsigned long long)(vram >> 20), (unsigned long long)(allowed >> 20));

@@ -60,6 +60,10 @@ void logf(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 void log_long(const std::string& text);   // logf of a line longer than the host keeps: in pieces
 bool env_on(const char* name);           // set, and not "0"
 int env_int(const char* name, int otherwise);
+/// env_int with RX_D3D12_LEAN_MEMORY's small-machine budget for `name` when the switch itself is unset (`otherwise` is what
+/// the caller would use; -1 asks for "not set", which the lean mode answers, so pass -1 where the switch's own default lives
+/// in another expression, as the texture budget's does)
+int env_int_lean(const char* name, int otherwise);
 // The calling thread named "mkw_vk d3d12 <what>": the host's samplers (HOS_SAMPLE_ALL, HOS_SLOW_FRAMES, host/mkw_glue.c) take
 // the renderer's threads by the Vulkan back end's prefix, and leave a thread without it out
 void thread_named(const wchar_t* what);
