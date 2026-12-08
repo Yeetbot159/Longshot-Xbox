@@ -1,4 +1,4 @@
-# Longshot Xbox preview
+# YeetShot Xbox preview
 
 This prerelease contains two game-free packages signed with the included public certificate:
 
@@ -41,6 +41,11 @@ People** in `certlm.msc` after testing if you no longer want to trust packages s
   installed under `<ROMFS drive>\Longshot\game`.
 - The launcher has a redesigned two-column setup screen with independent folder selectors, a contextual quick guide,
   and a concise activity panel.
+- The Xbox app is **YeetShot** now: the package's display name, the launcher's title and subtitle, and these notes say
+  YeetShot. The folders on your USB drive keep the `Longshot\` layout your game files are already in.
+- The launcher's screen has a new look: a title area with the console, framed rows whose value sits right and whose
+  focused one is lifted in the accent colour, a guide, a status line and an activity list, and a footer with the
+  controller's keys and the package's version.
 - The normal builder now routes shader-census and prompt-asset subprocess output to stdout. `--prepare` retains its
   stderr protocol, avoiding the reported PowerShell native-command error during the normal build.
 - The probe records whether the one-byte Device13 heap-import query succeeds, then still tests a full aligned 16 MB
@@ -52,7 +57,7 @@ People** in `certlm.msc` after testing if you no longer want to trust packages s
   Series S or 4 GB on Series X; it falls back to 2 GB when the expected limit is unavailable. This is not a total
   app-memory cap, and imported-pool mirrors have separate limits.
 - The supplied Xbox hookshot artwork now brands the launcher, package assets, website, and compiled game's
-  start-up screen. The previous Longshot image is preserved as an unused original asset.
+  start-up screen. The previous image is preserved as an unused original asset.
 - The website settings guide now builds from the restored menu reference, the site consistently uses the Xbox hookshot
   logo, and public progress titles neutralize remaining case variants of game-specific names.
 

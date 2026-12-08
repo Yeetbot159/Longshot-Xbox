@@ -43,6 +43,7 @@
 #include "platform.h"
 #include "present.h"
 #include "profiles.h"
+#include "settings.h"
 
 using namespace winrt;
 using namespace winrt::Windows::ApplicationModel::Core;
@@ -58,6 +59,20 @@ namespace {
 constexpr double kPcBuildMinutes = 15, kPcBenchAllMs = 587;
 constexpr unsigned kPcThreads = 24;
 
+// ---- the screen's palette: the background, the two panel weights, the accent, the text's three weights and the edges.
+// (one place for all of it; every colour the drawing uses is one of these)
+const D2D1_COLOR_F kBackground{0.031f, 0.055f, 0.047f, 1};   // #08110c
+const D2D1_COLOR_F kPanel{0.055f, 0.090f, 0.075f, 1};        // #0e1713
+const D2D1_COLOR_F kTile{0.078f, 0.125f, 0.102f, 1};         // #14201a
+const D2D1_COLOR_F kTileFocused{0.110f, 0.192f, 0.145f, 1};  // #1c3125
+const D2D1_COLOR_F kEdge{0.140f, 0.212f, 0.173f, 1};         // #24362c
+const D2D1_COLOR_F kEdgeFocused{0.330f, 0.500f, 0.280f, 1};  // #547f47
+const D2D1_COLOR_F kAccent{0.650f, 0.850f, 0.420f, 1};       // #a6d96b, the hookshot's green
+const D2D1_COLOR_F kForeground{0.910f, 0.949f, 0.914f, 1};   // #e8f2e9
+const D2D1_COLOR_F kValue{0.800f, 0.882f, 0.812f, 1};        // #cce1cf
+const D2D1_COLOR_F kDim{0.557f, 0.639f, 0.584f, 1};          // #8ea395
+const D2D1_COLOR_F kQuiet{0.392f, 0.478f, 0.420f, 1};        // #647a6b
+
 std::wstring widen(const std::string& s) {
     if (s.empty()) return {};
     int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0);
@@ -71,6 +86,12 @@ std::string narrow(const std::wstring& w) {
     int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), int(w.size()), nullptr, 0, nullptr, nullptr);
     std::string s(size_t(n), '\0');
     WideCharToMultiByte(CP_UTF8, 0, w.data(), int(w.size()), s.data(), n, nullptr, nullptr);
+    return s;
+}
+
+std::string upper(std::string s) {
+    for (char& c : s)
+        if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
     return s;
 }
 
@@ -128,14 +149,15 @@ fs::path drive_of(const fs::path& p) {
 }
 
 void save_settings() {
-    std::string romfs, exefs;
+    lx::AppSettings settings;
     {
         std::lock_guard lk(S.m);
-        if (S.romfs >= 0 && S.romfs < int(S.romfs_folders.size())) romfs = narrow(S.romfs_folders[S.romfs].folder.wstring());
-        if (S.exefs >= 0 && S.exefs < int(S.exefs_folders.size())) exefs = narrow(S.exefs_folders[S.exefs].folder.wstring());
-        write_file(local_folder / "launcher.ini", std::string("mode=") + lx::mode_key(S.mode) + "\nrenderer=" +
-                    (S.renderer == lx::modules::Renderer::d3d12 ? "d3d12" : "vulkan") + "\nromfs=" + romfs + "\nexefs=" + exefs + "\n");
+        settings.mode = S.mode;
+        settings.renderer = S.renderer;
+        if (S.romfs >= 0 && S.romfs < int(S.romfs_folders.size())) settings.romfs = narrow(S.romfs_folders[S.romfs].folder.wstring());
+        if (S.exefs >= 0 && S.exefs < int(S.exefs_folders.size())) settings.exefs = narrow(S.exefs_folders[S.exefs].folder.wstring());
     }
+    write_file(local_folder / "launcher.ini", lx::format_settings(settings));
 }
 
 void apply_mode() {
@@ -152,19 +174,11 @@ void apply_mode() {
 }
 
 void load_settings(std::string& romfs, std::string& exefs) {
-    std::istringstream in(read_file(local_folder / "launcher.ini"));
-    std::string line;
-    std::string legacy_game;
-    while (std::getline(in, line)) {
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        if (line.rfind("mode=", 0) == 0) S.mode = lx::mode_from_key(line.substr(5));
-        if (line.rfind("renderer=", 0) == 0) S.renderer = line.substr(9) == "d3d12" ? lx::modules::Renderer::d3d12 : lx::modules::Renderer::vulkan_dozen;
-        if (line.rfind("romfs=", 0) == 0) romfs = line.substr(6);
-        if (line.rfind("exefs=", 0) == 0) exefs = line.substr(6);
-        if (line.rfind("game=", 0) == 0) legacy_game = line.substr(5);
-    }
-    if (romfs.empty() && !legacy_game.empty()) romfs = narrow((fs::path(widen(legacy_game)) / "romfs").wstring());
-    if (exefs.empty() && !legacy_game.empty()) exefs = narrow((fs::path(widen(legacy_game)) / "exefs").wstring());
+    const lx::AppSettings settings = lx::parse_settings(read_file(local_folder / "launcher.ini"));
+    S.mode = settings.mode;
+    S.renderer = settings.renderer;
+    romfs = settings.romfs;
+    exefs = settings.exefs;
 }
 
 lx::Model read_model() {
@@ -360,7 +374,7 @@ void run_or_measure_build() {
         CloseHandle(pi.hThread);
 
         if (exit_code == 0) {
-            S.note("Build complete! longshot_game.dll ready. Press A on Play to start.");
+            S.note("Build complete! YeetShot's game module is ready. Press A on Play to start.");
         } else {
             S.note("Build finished with exit code " + std::to_string(exit_code) + ".");
         }
@@ -445,7 +459,7 @@ void play() {
     const std::string renderer_cap = std::to_string(lx::renderer_memory_cap_mb(profile, expected_memory_limit));
     SetEnvironmentVariableW(L"RX_VK_MEMORY_MB", widen(renderer_cap).c_str());
     // (the Renderer row: RX_D3D12 picks the host's Direct3D 12 back end (longshot_d3d12.dll) instead of Vulkan + Dozen)
-    SetEnvironmentVariableW(L"RX_D3D12", renderer == lx::modules::Renderer::d3d12 ? L"1" : L"0");
+    SetEnvironmentVariableW(L"RX_D3D12", lx::modules::renderer_env_value(renderer));
     // (the package's modules: the renderer, Dozen and the TLS slot; DComp.DLL is the app's own, for Dozen's swap chain)
     static const bool modules_ready = [] {
         lx::modules::Config cfg;
@@ -550,6 +564,13 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
     void Run() {
         window_.Activate();
         local_folder = winrt::Windows::Storage::ApplicationData::Current().LocalFolder().Path().c_str();
+        try {   // (the footer's version, the package's own)
+            const auto v = winrt::Windows::ApplicationModel::Package::Current().Id().Version();
+            char text[32];
+            snprintf(text, sizeof text, "v%u.%u.%u.%u", unsigned(v.Major), unsigned(v.Minor), unsigned(v.Build),
+                     unsigned(v.Revision));
+            version_ = text;
+        } catch (...) {}
         std::string wanted_romfs, wanted_exefs;
         load_settings(wanted_romfs, wanted_exefs);
         S.model = read_model();
@@ -627,24 +648,71 @@ private:
         std::lock_guard lk(S.m);
         const lx::Profile& p = lx::profile_for(S.mode, S.model);
         std::string console = lx::model_name(S.model);
-        if (S.memory_limit) console += ", gives this app " + mb(S.memory_limit);
+        if (S.memory_limit) console += "  |  " + mb(S.memory_limit);
         std::string mode = S.mode == lx::Mode::automatic ? std::string("Auto (") + p.name + ")" : p.name;
         auto folder_text = [&](const std::vector<lx::DataFolder>& folders, int selected, bool has_size) {
             if (S.scanning) return std::string("Scanning USB storage...");
-            if (selected < 0 || selected >= int(folders.size())) return std::string("Not selected  |  A to rescan");
+            if (selected < 0 || selected >= int(folders.size())) return std::string("Not selected  -  A to rescan");
             std::string value = narrow(folders[selected].folder.wstring());
             if (has_size) value += "  |  " + mb(folders[selected].bytes);
             if (folders.size() > 1) value += "  |  " + std::to_string(selected + 1) + "/" + std::to_string(folders.size());
             return value;
         };
         return {{"Console", console},
-                {"Mode", "< " + mode + " >   " + p.summary},
-                {"Renderer", "< " + std::string(S.renderer == lx::modules::Renderer::d3d12 ? "D3D12" : "Vulkan + Dozen") +
-                              " >   the game module's graphics back end"},
+                {"Mode", "<  " + mode + "  >"},
+                {"Renderer", "<  " + std::string(lx::modules::renderer_display_name(S.renderer)) + "  >"},
                 {"ROMFS folder", folder_text(S.romfs_folders, S.romfs, true)},
                 {"ExeFS folder", folder_text(S.exefs_folders, S.exefs, false)},
-                {"Build", S.busy ? "Building on console..." : "A: compile the game module on this console"},
-                {"Play", g_playing ? "Game running" : "A: start the built game"}};
+                {"Build", S.busy ? "Building on console..." : "Compile on this console"},
+                {"Play", g_playing ? "Game running" : "Start the built game"}};
+    }
+
+    // (the GUIDE panel's text for the focused row: its own figures, where the row itself is too narrow for them)
+    std::pair<std::string, std::string> detail(int row) {
+        std::lock_guard lk(S.m);
+        const lx::Profile& p = lx::profile_for(S.mode, S.model);
+        const std::string console =
+            lx::model_name(S.model) + (S.memory_limit ? "  -  " + mb(S.memory_limit) + " for this app" : std::string());
+        auto folder = [&](const std::vector<lx::DataFolder>& folders, int selected) {
+            if (S.scanning) return std::string("Scanning USB storage...");
+            if (selected < 0 || selected >= int(folders.size()))
+                return std::string("Not selected. Plug in the USB drive and press A to rescan.");
+            std::string text = narrow(folders[selected].folder.wstring());
+            if (folders.size() > 1)
+                text += "  (" + std::to_string(selected + 1) + " of " + std::to_string(folders.size()) + ")";
+            return text;
+        };
+        switch (row) {
+        case kConsole:
+            return {"Console profile", console + ". Auto applies the safer of the two graphics profiles."};
+        case kMode:
+            return {"Graphics profile", std::string(p.name) + ": " + p.summary + "."};
+        case kRenderer:
+            return {"Renderer", std::string(lx::modules::renderer_display_name(S.renderer)) +
+                                    " is the game module's graphics back end. The module must be built for the same one."};
+        case kRomfs:
+            return {"ROMFS folder", folder(S.romfs_folders, S.romfs) + "  Left and right choose another; A rescans."};
+        case kExefs:
+            return {"ExeFS folder", folder(S.exefs_folders, S.exefs) + "  It needs a main file, and may be on another drive."};
+        case kBuild:
+            return {"Build on console", "Reads the selected folders and keeps the output on the ROMFS drive in "
+                                            "Longshot\\game. It can take hours."};
+        case kPlay:
+            return {"Start the game", "Loads YeetShot's game module from Longshot\\game on the selected ROMFS drive and "
+                                          "starts it with sound."};
+        }
+        return {"Ready", "Choose your game folders, build the module on this console, then start it."};
+    }
+
+    bool busy() {
+        std::lock_guard lk(S.m);
+        return S.busy;
+    }
+
+    std::string console_badge() {
+        std::lock_guard lk(S.m);
+        std::string name = lx::model_name(S.model);
+        return name == "unknown console" ? std::string("XBOX") : upper(name);
     }
 
     void init_graphics() {
@@ -687,19 +755,39 @@ private:
         ctx_->SetTarget(target_.get());
         load_logo();
         DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(dw_.put_void()));
-        dw_->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
-                              48.0f, L"en-us", title_.put());
-        dw_->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
-                              22.0f, L"en-us", text_.put());
-        dw_->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
-                              17.0f, L"en-us", small_.put());
-        ctx_->CreateSolidColorBrush({0.91f, 0.95f, 0.91f, 1}, fg_.put());
-        ctx_->CreateSolidColorBrush({0.59f, 0.68f, 0.61f, 1}, dim_.put());
-        ctx_->CreateSolidColorBrush({0.81f, 0.69f, 0.43f, 1}, accent_.put());
-        ctx_->CreateSolidColorBrush({0.075f, 0.13f, 0.10f, 1}, panel_.put());
-        ctx_->CreateSolidColorBrush({0.10f, 0.18f, 0.14f, 1}, tile_.put());
-        ctx_->CreateSolidColorBrush({0.15f, 0.29f, 0.21f, 1}, selected_.put());
-        ctx_->CreateSolidColorBrush({0.24f, 0.39f, 0.29f, 1}, edge_.put());
+        // (the type scale: one title, one section label, a value and a label for each row, body/notes, and the hints)
+        auto format = [&](DWRITE_FONT_WEIGHT weight, float size, com_ptr<IDWriteTextFormat>& out) {
+            dw_->CreateTextFormat(L"Segoe UI", nullptr, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size,
+                                  L"en-us", out.put());
+        };
+        format(DWRITE_FONT_WEIGHT_BOLD, 44.0f, title_);
+        format(DWRITE_FONT_WEIGHT_NORMAL, 15.0f, subtitle_);
+        format(DWRITE_FONT_WEIGHT_SEMI_BOLD, 15.0f, section_);
+        format(DWRITE_FONT_WEIGHT_SEMI_BOLD, 22.0f, text_);
+        format(DWRITE_FONT_WEIGHT_SEMI_BOLD, 22.0f, value_);
+        format(DWRITE_FONT_WEIGHT_NORMAL, 17.0f, label_);
+        format(DWRITE_FONT_WEIGHT_NORMAL, 17.0f, small_);
+        format(DWRITE_FONT_WEIGHT_NORMAL, 15.0f, hint_);
+        if (value_) {   // (a row's value sits on the right of the row, its label on the left, both centred in the row)
+            value_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
+            value_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        }
+        if (label_) label_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        if (section_) section_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        if (hint_) {
+            hint_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+            hint_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        }
+        ctx_->CreateSolidColorBrush(kForeground, fg_.put());
+        ctx_->CreateSolidColorBrush(kValue, value_brush_.put());
+        ctx_->CreateSolidColorBrush(kDim, dim_.put());
+        ctx_->CreateSolidColorBrush(kQuiet, quiet_.put());
+        ctx_->CreateSolidColorBrush(kAccent, accent_.put());
+        ctx_->CreateSolidColorBrush(kPanel, panel_.put());
+        ctx_->CreateSolidColorBrush(kTile, tile_.put());
+        ctx_->CreateSolidColorBrush(kTileFocused, selected_.put());
+        ctx_->CreateSolidColorBrush(kEdge, edge_.put());
+        ctx_->CreateSolidColorBrush(kEdgeFocused, edge_focused_.put());
         width_ = float(sd.Width);
         height_ = float(sd.Height);
     }
@@ -732,102 +820,164 @@ private:
         ctx_->DrawText(ws.c_str(), UINT32(ws.size()), f, D2D1_RECT_F{x, y, x + w, y + h}, b, D2D1_DRAW_TEXT_OPTIONS_CLIP);
     }
 
+    float measure(const std::string& s, IDWriteTextFormat* f) {
+        std::wstring ws = widen(s);
+        com_ptr<IDWriteTextLayout> layout;
+        float width = 0;
+        if (dw_ && SUCCEEDED(dw_->CreateTextLayout(ws.c_str(), UINT32(ws.size()), f, 4096.0f, 4096.0f, layout.put()))) {
+            DWRITE_TEXT_METRICS m{};
+            layout->GetMetrics(&m);
+            width = m.widthIncludingTrailingWhitespace;
+        }
+        return width;
+    }
+
+    // (a rounded panel: the one container shape the screen uses, filled and, optionally, edged)
+    void panel(float x, float y, float w, float h, float radius, ID2D1Brush* fill, ID2D1Brush* edge, float edge_width) {
+        const D2D1_ROUNDED_RECT rr{D2D1_RECT_F{x, y, x + w, y + h}, radius, radius};
+        if (fill) ctx_->FillRoundedRectangle(rr, fill);
+        if (edge && edge_width > 0) ctx_->DrawRoundedRectangle(rr, edge, edge_width);
+    }
+
+    // (a section's heading: a small accent bar, then its words in caps and letterspaced)
+    void section_label(const std::string& s, float x, float y, float w) {
+        ctx_->FillRectangle(D2D1_RECT_F{x, y + 9 * ui_, x + 14 * ui_, y + 11 * ui_}, accent_.get());
+        text(upper(s), section_.get(), accent_.get(), x + 22 * ui_, y, w - 22 * ui_, 22 * ui_);
+    }
+
+    // (a status line: the track, with the accent's segment travelling along it while the console builds)
+    void progress(float x, float y, float w, float h, bool moving) {
+        panel(x, y, w, h, h / 2, edge_.get(), nullptr, 0);
+        if (!moving) return;
+        const float segment = w * 0.26f;
+        const double t = double(GetTickCount64() % 2400) / 2400.0;
+        const float phase = float(t < 0.5 ? t * 2 : (1.0 - t) * 2);
+        panel(x + (w - segment) * phase, y, segment, h, h / 2, accent_.get(), nullptr, 0);
+    }
+
+    // (the header: the app's mark and name, its one-line promise, and the console it found, on the right)
+    void header(float x, float y, float w) {
+        if (logo_) {
+            ctx_->DrawBitmap(logo_.get(), D2D1_RECT_F{x, y, x + 64 * ui_, y + 64 * ui_}, 1.0f,
+                             D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+        } else {
+            panel(x, y, 64 * ui_, 64 * ui_, 12 * ui_, accent_.get(), nullptr, 0);
+        }
+        text("YEETSHOT", title_.get(), fg_.get(), x + 84 * ui_, y - 6 * ui_, 900 * ui_, 54 * ui_);
+        text("YEETSHOT-XBOX / YOUR GAME FILES STAY ON YOUR STORAGE", subtitle_.get(), dim_.get(), x + 86 * ui_,
+             y + 50 * ui_, 1000 * ui_, 20 * ui_);
+        const std::string badge = console_badge();
+        const float badge_w = measure(badge, section_.get()) + 44 * ui_;
+        const float badge_x = x + w - badge_w;
+        panel(badge_x, y + 15 * ui_, badge_w, 30 * ui_, 15 * ui_, panel_.get(), edge_.get(), 1.0f * ui_);
+        ctx_->FillEllipse(D2D1_ELLIPSE{D2D1_POINT_2F{badge_x + 15 * ui_, y + 30 * ui_}, 3 * ui_, 3 * ui_}, accent_.get());
+        text(badge, section_.get(), value_brush_.get(), badge_x + 26 * ui_, y + 15 * ui_, badge_w - 34 * ui_, 30 * ui_);
+    }
+
+    // (the footer: the controller's hints as quiet keys, and the package's version at the right end)
+    void footer(float x, float y, float w, float h) {
+        panel(x, y, w, h, 12 * ui_, panel_.get(), edge_.get(), 1.0f * ui_);
+        const float center_y = y + h / 2;
+        float cursor = x + 18 * ui_;
+        auto hint = [&](const std::string& key, const std::string& action) {
+            const float key_w = measure(key, hint_.get()) + 20 * ui_;
+            panel(cursor, center_y - 12 * ui_, key_w, 24 * ui_, 6 * ui_, tile_.get(), edge_.get(), 1.0f * ui_);
+            text(key, hint_.get(), accent_.get(), cursor, center_y - 12 * ui_, key_w, 24 * ui_);
+            cursor += key_w + 8 * ui_;
+            const float action_w = measure(action, small_.get()) + 4 * ui_;
+            text(action, small_.get(), quiet_.get(), cursor, center_y - 12 * ui_, action_w, 24 * ui_);
+            cursor += action_w + 28 * ui_;
+        };
+        hint("D-PAD", "Navigate");
+        hint("L / R", "Change");
+        hint("A", "Select / rescan");
+        if (!version_.empty()) {
+            const float version_w = measure(version_, hint_.get()) + 8 * ui_;
+            text(version_, hint_.get(), quiet_.get(), x + w - version_w - 18 * ui_, center_y - 12 * ui_, version_w,
+                 24 * ui_);
+        }
+    }
+
     void draw() {
         if (!ctx_ || lx::present::game_shown()) { Sleep(16); return; }   // (under the game's picture: nothing to draw)
         const float width_scale = width_ / 1920.0f, height_scale = height_ / 1080.0f;
-        const float scale = width_scale < height_scale ? width_scale : height_scale;
-        const float margin = 64.0f * scale;
-        const float left_x = margin, left_w = width_ * 0.60f;
+        ui_ = width_scale < height_scale ? width_scale : height_scale;
+        const float scale = ui_;
+        const float margin = 56.0f * scale;
+        const float left_x = margin, left_w = width_ * 0.58f;
         const float right_x = left_x + left_w + 24.0f * scale;
         const float right_w = width_ - margin - right_x;
-        const float content_y = 184.0f * scale, row_h = 78.0f * scale, row_gap = 11.0f * scale;
+        const float content_y = 182.0f * scale, row_h = 72.0f * scale, row_gap = 10.0f * scale;
         const float radius = 12.0f * scale;
+        const float footer_h = 52.0f * scale;
+        const float footer_y = height_ - margin - footer_h;
         auto r = rows();
         std::vector<std::string> notes;
         {
             std::lock_guard lk(S.m);
             notes = S.notes;
         }
+        const bool building = busy();
         ctx_->BeginDraw();
-        ctx_->Clear({0.035f, 0.055f, 0.043f, 1});
-        if (logo_) {
-            ctx_->DrawBitmap(logo_.get(),
-                             D2D1_RECT_F{margin - 4 * scale, 34 * scale, margin + 76 * scale, 114 * scale}, 1.0f,
-                             D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
-        } else {
-            ctx_->FillRoundedRectangle(D2D1_ROUNDED_RECT{D2D1_RECT_F{margin - 10 * scale, 48 * scale, margin + 5 * scale,
-                                                                      124 * scale}, 8 * scale, 8 * scale},
-                                       accent_.get());
-        }
-        text("LONGSHOT", title_.get(), fg_.get(), margin + 88 * scale, 42 * scale, 760 * scale, 62 * scale);
-        text("XBOX EDITION  /  YOUR GAME FILES STAY ON YOUR STORAGE", small_.get(), dim_.get(), margin + 90 * scale,
-             112 * scale, 1000 * scale, 30 * scale);
-        text("GAME SETUP", small_.get(), accent_.get(), left_x, 154 * scale, left_w, 24 * scale);
+        ctx_->Clear(kBackground);
+        header(margin, 28.0f * scale, width_ - 2 * margin);
+        // (a hairline under the header, with the accent's segment at its left: the title area ends here)
+        ctx_->FillRectangle(D2D1_RECT_F{margin, 132.0f * scale, width_ - margin, 133.0f * scale}, edge_.get());
+        ctx_->FillRectangle(D2D1_RECT_F{margin, 131.0f * scale, margin + 120.0f * scale, 134.0f * scale}, accent_.get());
+        section_label("GAME SETUP", left_x, 148.0f * scale, left_w);
+        // (the rows: the label in caps at the left, its value on the right, the focused one lifted with the accent)
+        const float label_w = 200.0f * scale;
         float y = content_y;
-        for (int i = 0; i < kRows; ++i, y += row_h) {
-            const auto background = i == row_ ? selected_.get() : tile_.get();
-            ctx_->FillRoundedRectangle(D2D1_ROUNDED_RECT{D2D1_RECT_F{left_x, y, left_x + left_w, y + row_h}, radius, radius}, background);
-            ctx_->DrawRoundedRectangle(D2D1_ROUNDED_RECT{D2D1_RECT_F{left_x, y, left_x + left_w, y + row_h}, radius, radius},
-                                       edge_.get(), 1.0f * scale);
-            if (i == row_)
-                ctx_->FillRoundedRectangle(D2D1_ROUNDED_RECT{D2D1_RECT_F{left_x + 9 * scale, y + 15 * scale,
-                                                                           left_x + 14 * scale, y + row_h - 15 * scale},
-                                                              3 * scale, 3 * scale},
-                                           accent_.get());
-            text(r[i].first, text_.get(), i == row_ ? accent_.get() : dim_.get(), left_x + 26 * scale,
-                 y + 7 * scale, 205 * scale, row_h - 14 * scale);
-            text(r[i].second, small_.get(), i == row_ ? fg_.get() : dim_.get(), left_x + 235 * scale,
-                 y + 6 * scale, left_w - 255 * scale, row_h - 12 * scale);
+        for (int i = 0; i < kRows; ++i, y += row_h + row_gap) {
+            const bool focused = i == row_;
+            panel(left_x, y, left_w, row_h, radius, focused ? selected_.get() : tile_.get(),
+                  focused ? edge_focused_.get() : edge_.get(), (focused ? 1.6f : 1.0f) * scale);
+            if (focused) panel(left_x, y + 14 * scale, 4 * scale, row_h - 28 * scale, 2 * scale, accent_.get(), nullptr, 0);
+            text(upper(r[i].first), label_.get(), focused ? accent_.get() : dim_.get(), left_x + 24 * scale, y, label_w,
+                 row_h);
+            text(r[i].second, value_.get(), focused ? fg_.get() : value_brush_.get(), left_x + 24 * scale + label_w, y,
+                 left_w - label_w - 48 * scale, row_h);
         }
-        const float row_end = y - row_gap;
-        ctx_->FillRoundedRectangle(
-            D2D1_ROUNDED_RECT{D2D1_RECT_F{right_x, content_y, right_x + right_w, row_end}, radius, radius}, panel_.get());
-        ctx_->DrawRoundedRectangle(
-            D2D1_ROUNDED_RECT{D2D1_RECT_F{right_x, content_y, right_x + right_w, row_end}, radius, radius}, edge_.get(), 1.0f * scale);
-        text("QUICK GUIDE", small_.get(), accent_.get(), right_x + 26 * scale, content_y + 24 * scale, right_w - 52 * scale,
-             26 * scale);
-        std::string detail_title = "Ready when you are";
-        std::string detail_body = "Choose your game folders, build the module on the console, then launch it from the selected USB storage.";
-        switch (row_) {
-        case kConsole:
-            detail_title = "Console profile";
-            detail_body = "The app detects the console and applies a conservative graphics profile. Auto is recommended.";
-            break;
-        case kMode:
-            detail_title = "Graphics profile";
-            detail_body = "Use left or right to switch between Auto, Series S and Series X settings.";
-            break;
-        case kRomfs:
-            detail_title = "Select ROMFS";
-            detail_body = "Use left or right to choose a detected romfs folder. Press A to rescan removable storage.";
-            break;
-        case kExefs:
-            detail_title = "Select ExeFS";
-            detail_body = "Choose the matching exefs folder containing main. It can be on a different connected USB drive.";
-            break;
-        case kBuild:
-            detail_title = "Build on console";
-            detail_body = "Build reads the selected folders and keeps generated files on the ROMFS drive. Builds may take hours.";
-            break;
-        case kPlay:
-            detail_title = "Start the game";
-            detail_body = "Play loads Longshot's module from Longshot/game on the selected ROMFS drive.";
-            break;
+        const float rows_end = y - row_gap;
+        // (under them, the status line: the newest activity message and, while the console builds, its progress)
+        const float status_y = rows_end + 16 * scale, status_h = footer_y - 16 * scale - status_y;
+        panel(left_x, status_y, left_w, status_h, radius, panel_.get(), edge_.get(), 1.0f * scale);
+        section_label("STATUS", left_x + 22 * scale, status_y + 14 * scale, left_w - 44 * scale);
+        text(notes.empty() ? "Ready." : notes.back(), text_.get(), fg_.get(), left_x + 24 * scale, status_y + 44 * scale,
+             left_w - 48 * scale, 76 * scale);
+        progress(left_x + 24 * scale, status_y + status_h - 20 * scale, left_w - 48 * scale, 5 * scale, building);
+        // (the guide on the right: what the focused row is, and the figures its row has no room for)
+        const float guide_h = 284 * scale;
+        panel(right_x, content_y, right_w, guide_h, radius, panel_.get(), edge_.get(), 1.0f * scale);
+        const auto guide = detail(row_);
+        ctx_->FillRectangle(
+            D2D1_RECT_F{right_x + 24 * scale, content_y + 22 * scale, right_x + 52 * scale, content_y + 25 * scale},
+            accent_.get());
+        text(guide.first, text_.get(), fg_.get(), right_x + 24 * scale, content_y + 34 * scale, right_w - 48 * scale,
+             32 * scale);
+        text(guide.second, small_.get(), dim_.get(), right_x + 24 * scale, content_y + 82 * scale, right_w - 48 * scale,
+             guide_h - 104 * scale);
+        // (below it, the activity: the last messages, the newest brightest)
+        const float activity_label_y = content_y + guide_h + 20 * scale;
+        section_label("ACTIVITY", right_x, activity_label_y, right_w);
+        const float activity_y = activity_label_y + 26 * scale;
+        const float activity_h = footer_y - 16 * scale - activity_y;
+        panel(right_x, activity_y, right_w, activity_h, radius, panel_.get(), edge_.get(), 1.0f * scale);
+        if (notes.empty()) {
+            text("A build's progress and the game's messages are listed here.", small_.get(), quiet_.get(),
+                 right_x + 24 * scale, activity_y + 16 * scale, right_w - 48 * scale, 46 * scale);
+        } else {
+            const size_t shown = std::min<size_t>(notes.size(), 6);
+            float note_y = activity_y + 16 * scale;
+            for (size_t i = notes.size() - shown; i < notes.size(); ++i, note_y += 50 * scale) {
+                ctx_->FillEllipse(
+                    D2D1_ELLIPSE{D2D1_POINT_2F{right_x + 26 * scale, note_y + 9 * scale}, 3 * scale, 3 * scale},
+                    accent_.get());
+                text(notes[i], small_.get(), i + 1 == notes.size() ? fg_.get() : dim_.get(), right_x + 40 * scale,
+                     note_y - 2 * scale, right_w - 64 * scale, 46 * scale);
+            }
         }
-        text(detail_title, text_.get(), fg_.get(), right_x + 26 * scale, content_y + 68 * scale, right_w - 52 * scale,
-             38 * scale);
-        text(detail_body, small_.get(), dim_.get(), right_x + 26 * scale, content_y + 122 * scale, right_w - 52 * scale,
-             row_end - content_y - 140 * scale);
-        const float status_y = 812.0f * scale, status_h = 136.0f * scale;
-        ctx_->FillRoundedRectangle(
-            D2D1_ROUNDED_RECT{D2D1_RECT_F{margin, status_y, width_ - margin, status_y + status_h}, radius, radius}, panel_.get());
-        text("ACTIVITY", small_.get(), accent_.get(), margin + 24 * scale, status_y + 16 * scale, 190 * scale, 24 * scale);
-        const size_t first = notes.size() > 3 ? notes.size() - 3 : 0;
-        float note_y = status_y + 45 * scale;
-        for (size_t i = first; i < notes.size(); ++i, note_y += 27 * scale)
-            text(notes[i], small_.get(), fg_.get(), margin + 24 * scale, note_y, width_ - 2 * margin - 48 * scale, 24 * scale);
-        text("D-pad  Navigate     Left / Right  Change     A  Select / rescan", small_.get(), dim_.get(), margin,
-             height_ - 38 * scale, width_ - 2 * margin, 24 * scale);
+        footer(margin, footer_y, width_ - 2 * margin, footer_h);
         ctx_->EndDraw();
         swap_->Present(1, 0);
     }
@@ -840,9 +990,11 @@ private:
     com_ptr<ID2D1Bitmap1> target_;
     com_ptr<ID2D1Bitmap> logo_;
     com_ptr<IDWriteFactory> dw_;
-    com_ptr<IDWriteTextFormat> title_, text_, small_;
-    com_ptr<ID2D1SolidColorBrush> fg_, dim_, accent_, panel_, tile_, selected_, edge_;
+    com_ptr<IDWriteTextFormat> title_, subtitle_, section_, text_, value_, label_, small_, hint_;
+    com_ptr<ID2D1SolidColorBrush> fg_, value_brush_, dim_, quiet_, accent_, panel_, tile_, selected_, edge_, edge_focused_;
+    std::string version_ = "YEETSHOT-XBOX";   // (the package's version once Run reads it)
     float width_ = 1920, height_ = 1080;
+    float ui_ = 1.0f;   // (draw's scale: every size below is the 1080p figure times it)
     int row_ = kRomfs;
 };
 

@@ -124,7 +124,7 @@ void log_line(const char* utf8) {
 
 void message(const char* title, const char* utf8) {
     log_line(utf8);
-    if (g_note) g_note(std::string(title && *title ? title : "Longshot") + ": " + (utf8 ? utf8 : ""));
+    if (g_note) g_note(std::string(title && *title ? title : "YeetShot") + ": " + (utf8 ? utf8 : ""));
 }
 
 // ---- sound: one XAudio2 source voice per stream ----

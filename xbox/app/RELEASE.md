@@ -3,7 +3,7 @@ driver, but rendering has not yet been verified on a Series S or Series X. The g
 built from the player's own files and are not included.
 
 The current Series S UWP D3D12 device reports shader model 6.4. Mesa Dozen only exposes Vulkan buffer device addresses at
-shader model 6.6. Without BDA, Longshot starts in a limited bound-buffer compatibility mode; a bounded guest-address
+shader model 6.6. Without BDA, YeetShot starts in a limited bound-buffer compatibility mode; a bounded guest-address
 table is implemented for global-memory accesses that fall within up to eight imported pools, but arbitrary pointers
 remain unsupported. The mesh-to-compute fallback now has an experimental descriptor-backed no-BDA path, gated on
 host-memory import, shader int64, and descriptor capacity; neither it nor guest-pool access has been validated on
@@ -29,5 +29,5 @@ What it does now, on an Xbox Series X|S in Developer Mode:
 
 The package holds no game and nothing made from one.
 
-Install: Device Portal (`https://<console ip>:11443`) > Add > `Longshot.msix`. Then in Dev Home select **Longshot**,
+Install: Device Portal (`https://<console ip>:11443`) > Add > `Longshot.msix`. Then in Dev Home select **YeetShot**,
 press View, **View details**, set **App type** to **Game**. `LongshotXbox.cer` is the certificate it is signed with.
