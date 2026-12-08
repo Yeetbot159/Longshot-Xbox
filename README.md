@@ -166,6 +166,11 @@ people:
   [eugeniosegala/MAKO](https://github.com/eugeniosegala/MAKO) (GPL-3.0-or-later, Copyright (C) 2025-2026 Eugenio Segala
   and contributors; [the pinned original](third_party/mako/PROVENANCE.md)).
 - **[kinnay/zbic](https://github.com/kinnay/zbic)**, **Opus** and **SDL**: decompression, audio and controllers.
+- **HookyMod** (its author): the `.zs` (zstd), SARC and BFRES archive stack behind the ROMFS optimiser
+  (`scripts/romfs-optimise/hookymod/`), under the **HookyMod Noncommercial License 1.0**
+  (`scripts/romfs-optimise/LICENSE-HookyMod.txt`). It is vendored there with the author's **express permission** after
+  the project stopped being maintained. That licence is not an open-source one: its terms still apply to those files,
+  and the permission covers this use only. The texture mip-drop itself (`bntx_mipdrop*.py`) is this project's own code.
 - **[sostenesfreitas/ocarina-recomp](https://github.com/sostenesfreitas/ocarina-recomp)**: this README's layout, and its notes
   confirmed the mesh stage's control section.
 - **[MythosOfs/Orchid](https://github.com/MythosOfs/Orchid)**: the fog and exposure workaround the game used before
