@@ -2490,8 +2490,8 @@ void ws_trim_present(uint64_t present) {
     if ((int64_t)before > ceiling && empty && empty(GetCurrentProcess())) {
         trims++;
         if (present % 600 == 0)
-            logf("d3d12: working set trimmed (RX_D3D12_WS_TRIM_MB): %llu MB before, %llu MB after; %llu trims, %llu MB the "
-                 "lesser/largest seen", (unsigned long long)(before >> 20), (unsigned long long)(working_set_bytes() >> 20),
+            logf("d3d12: working set trimmed (RX_D3D12_WS_TRIM_MB): %llu MB before, %llu MB after; %llu trims, %llu MB/%llu MB "
+                 "the lesser/largest seen", (unsigned long long)(before >> 20), (unsigned long long)(working_set_bytes() >> 20),
                  (unsigned long long)trims, (unsigned long long)(before_min >> 20), (unsigned long long)(before_max >> 20));
     }
 }
