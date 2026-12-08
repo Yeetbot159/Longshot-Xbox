@@ -133,7 +133,14 @@ pub fn compile_options(p: &Places, upscalers: &[Upscaler], ngx: Option<&Path>) -
     }
     c.gen_dir = p.work.gen_dir.clone();
     c.build_dir = p.work.build.clone();
-    c.mode = build_compile::Mode::Game;
+    c.mode = if cfg!(windows) {
+        // (Windows: the renderer is the separate Direct3D 12 build, gpu/d3d12/build.py, so the compile makes the
+        // game alone. Compiling gpu/vk's Vulkan renderer here would need headers and shaders a Windows build has
+        // no reason to carry, and its DLL is loaded with RX_D3D12=0 only.)
+        build_compile::Mode::GameOnly
+    } else {
+        build_compile::Mode::Game
+    };
     c.jobs = Some(p.jobs);
     c.store = Some(p.stores.compile());
     // (the game's Rust the program carries, when the tree is the one it carries: no cargo in a player's build)

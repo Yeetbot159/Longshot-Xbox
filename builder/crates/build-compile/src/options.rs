@@ -192,7 +192,11 @@ pub fn on(value: Option<&str>) -> bool {
 }
 
 fn path(value: Option<String>) -> Option<PathBuf> {
-    value.map(|v| v.trim().to_string()).filter(|v| !v.is_empty()).map(PathBuf::from)
+    value
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .map(plain_path)
 }
 
 impl Settings {
@@ -333,9 +337,9 @@ impl Options {
     pub fn new(root: impl Into<PathBuf>, work: impl Into<PathBuf>) -> Options {
         let settings = Settings::from_env();
         let mode = Mode::Game;
-        let work: PathBuf = work.into();
+        let work: PathBuf = plain_path(work.into());
         Options {
-            root: root.into(),
+            root: plain_path(root.into()),
             gen_dir: work.join("gen"),
             build_dir: work.join("build"),
             work,
@@ -396,6 +400,33 @@ mod tests {
         assert_eq!(
             settings(&[("RX_GAME_MODULE", " Runtime-Libc ")]).game_link,
             GameLink::Module { libc_in_module: false }
+        );
+    }
+}
+
+/// Windows's `canonicalize` returns an extended-length path (`\\?\D:\Longshot-Xbox\...`). llvm-mingw's clang
+/// cannot resolve a `-I`, a source file or a depfile of that form for the mingw target: every `#include` then
+/// fails with "file not found" even though the header is there. The prefix is dropped here, once, for both the
+/// tree and the work folder, so every path a compile sees is the plain drive-letter form.
+pub(crate) fn plain_path(p: std::path::PathBuf) -> std::path::PathBuf {
+    #[cfg(windows)]
+    if let Some(rest) = p.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
+        let rest = rest.trim_start_matches("UNC\\");
+        return std::path::PathBuf::from(rest);
+    }
+    p
+}
+
+#[cfg(test)]
+mod plain_path_tests {
+    /// A plain path is left as it is; the extended-length form of a drive path loses the prefix.
+    #[test]
+    fn the_extended_length_prefix_is_dropped() {
+        let plain = std::path::PathBuf::from(r"D:\Longshot-Xbox\host");
+        assert_eq!(super::plain_path(plain.clone()), plain);
+        assert_eq!(
+            super::plain_path(std::path::PathBuf::from(r"\\?\D:\Longshot-Xbox\host")),
+            plain
         );
     }
 }

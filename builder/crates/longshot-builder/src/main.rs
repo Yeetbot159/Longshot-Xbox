@@ -295,7 +295,7 @@ fn parse(args: &[String], dev: bool) -> std::result::Result<Args, Usage> {
                 }
             }
             "--dry-run" if cmd == "compile" => a.dry_run = true,
-            "--only" if cmd == "compile" => {
+            "--only" if matches!(cmd, "compile" | "build") => {
                 a.only = Some(match value()?.as_str() {
                     "renderer" => build_driver::CompileMode::RendererOnly,
                     "game" => build_driver::CompileMode::GameOnly,

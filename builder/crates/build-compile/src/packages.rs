@@ -45,17 +45,17 @@ pub fn header_package(p: &HeaderPackage, env: Option<&Path>, headers: Option<&Pa
             && p.needs.is_none_or(|n| std::fs::read(&path).is_ok_and(|b| String::from_utf8_lossy(&b).contains(n)))
     };
     if let Some(pkg) = headers_of(headers, p.folder).filter(|r| ok(r)) {
-        return Some(pkg);
+        return Some(crate::options::plain_path(pkg));
     }
     if let Some(e) = env {
         let e = std::path::absolute(e).unwrap_or_else(|_| e.to_path_buf());
         if ok(&e) {
-            return Some(e);
+            return Some(crate::options::plain_path(e));
         }
         if e.file_name().is_some_and(|n| n == "include")
             && let Some(parent) = e.parent().filter(|p| ok(p))
         {
-            return Some(parent.to_path_buf());
+            return Some(crate::options::plain_path(parent.to_path_buf()));
         }
     }
     ["/usr/local", "/usr"].iter().map(PathBuf::from).find(|r| ok(r))
