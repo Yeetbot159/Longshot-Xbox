@@ -53,6 +53,13 @@ inline Renderer renderer_toggle(Renderer chosen, bool has_vulkan, bool has_d3d12
     return renderer_in_package(other, has_vulkan, has_d3d12) ? other : chosen;
 }
 
+// The D3D12 back end's budgets are sized for a desktop card with RAM to spare; a console gives the app a shared pool
+// (about 5 GB on a Series S) and Windows' working-set quota only trims under memory pressure, so play() gives it
+// RX_D3D12_LEAN_MEMORY=1 there: the texture, mirror, target-pool and pipeline-store budgets at their small-machine
+// values and the working set kept under 4,000 MB (docs/d3d12-memory-and-visibility.md measured 7.2-8.0 GB working
+// set + VRAM with it). The Vulkan back end needs no such switch. Portable so the PC test covers what play() sets.
+inline bool renderer_lean_memory(Renderer r) { return r == Renderer::d3d12; }
+
 struct Config {
     std::wstring folder;                              // the package's folder: longshot_vk.dll, longshot_d3d12.dll, vulkan_dzn.dll, longshot_tls.dll
     std::wstring local_state;                         // Mesa's cache path for SHGetFolderPathA(CSIDL_LOCAL_APPDATA)

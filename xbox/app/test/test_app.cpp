@@ -91,6 +91,9 @@ int main() {
           "the Renderer row does not move to a renderer the package lacks");
     CHECK(lx::modules::renderer_toggle(vk, true, true) == d3d && lx::modules::renderer_toggle(d3d, true, true) == vk,
           "with both renderers the row switches and switches back");
+    // (the console package's D3D12 memory defaults: lean budgets and a 4 GB working-set ceiling; Vulkan gets neither)
+    CHECK(lx::modules::renderer_lean_memory(d3d) && !lx::modules::renderer_lean_memory(vk),
+          "the Direct3D 12 back end is started with RX_D3D12_LEAN_MEMORY on a console; the Vulkan one is not");
     CHECK(lx::series_s().memory_mb < lx::series_x().memory_mb && lx::series_s().compile_jobs < lx::series_x().compile_jobs,
           "the Series S asks for less than the Series X");
     CHECK(lx::series_s().memory_mb == 5120 && lx::series_s().renderer_memory_mb == 2048 && lx::series_s().compile_jobs == 1 &&

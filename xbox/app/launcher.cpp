@@ -486,6 +486,15 @@ void play() {
     SetEnvironmentVariableW(L"RX_VK_MEMORY_MB", widen(renderer_cap).c_str());
     // (the Renderer row: RX_D3D12 picks the host's Direct3D 12 back end (longshot_d3d12.dll) instead of Vulkan + Dozen)
     SetEnvironmentVariableW(L"RX_D3D12", lx::modules::renderer_env_value(renderer));
+    // (the console's memory: the D3D12 back end's budgets sized for a desktop card would take more than this app is given,
+    // so RX_D3D12_LEAN_MEMORY gives them the small-machine values and keeps the working set under 4,000 MB -- 7.2-8.0 GB
+    // of working set + VRAM measured on a PC, docs/d3d12-memory-and-visibility.md. Its trim's page-fault cost is not yet
+    // measured on a console; the Vulkan back end keeps its old defaults)
+    if (lx::modules::renderer_lean_memory(renderer)) {
+        SetEnvironmentVariableW(L"RX_D3D12_LEAN_MEMORY", L"1");
+        S.note("Direct3D 12 lean memory (RX_D3D12_LEAN_MEMORY=1): 3 GB textures, 256 MB mirrors, 128 MB targets, 1 GB pipelines, "
+               "working set under 4 GB.");
+    }
     // (the package's modules: the renderer, Dozen and the TLS slot; DComp.DLL is the app's own, for Dozen's swap chain)
     static const bool modules_ready = [] {
         lx::modules::Config cfg;
