@@ -28,7 +28,8 @@ New-Item -ItemType Directory -Force $obj, $pkg | Out-Null
 $sdkInc = Join-Path (Split-Path (Split-Path (Get-SdkBin))) '..\Include' | Resolve-Path
 $ver = Split-Path (Split-Path (Get-SdkBin)) -Leaf
 $cppwinrt = Join-Path $sdkInc "$ver\cppwinrt"
-$src = 'launcher.cpp', 'platform.cpp', 'present.cpp', 'modules.cpp', 'dcomp_shim.cpp', 'profiles.cpp', 'game_files.cpp' |
+$src = 'launcher.cpp', 'platform.cpp', 'present.cpp', 'modules.cpp', 'dcomp_shim.cpp', 'profiles.cpp', 'game_files.cpp',
+    'settings.cpp' |
     ForEach-Object { Join-Path $PSScriptRoot $_ }
 $src += Join-Path $PSScriptRoot '..\loader\pe_loader.c'
 

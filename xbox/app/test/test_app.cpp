@@ -1,12 +1,15 @@
 // The launcher's portable parts on a PC: the console models, the two modes' settings and how they are written into
-// longshot_options.ini, the build estimate, and finding game folders on a drive (a temporary folder standing in for it).
+// longshot_options.ini, the build estimate, finding game folders on a drive (a temporary folder standing in for it),
+// launcher.ini's settings round trip, and the renderer choice RX_D3D12.
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <string>
 
 #include "../game_files.h"
+#include "../modules.h"
 #include "../profiles.h"
+#include "../settings.h"
 
 namespace fs = std::filesystem;
 namespace lx = longshot_xbox;
@@ -45,6 +48,30 @@ int main() {
     CHECK(&lx::profile_for(lx::Mode::series_x, lx::Model::series_s) == &lx::series_x(), "a chosen mode wins over the console");
     CHECK(lx::mode_from_key(lx::mode_key(lx::Mode::series_x)) == lx::Mode::series_x && lx::mode_from_key("junk") == lx::Mode::automatic,
           "mode keys round-trip, junk is Auto");
+    CHECK(std::string(lx::mode_key(lx::Mode::automatic)) == "auto" && std::string(lx::mode_key(lx::Mode::series_s)) == "series_s" &&
+              std::string(lx::mode_key(lx::Mode::series_x)) == "series_x",
+          "the mode keys launcher.ini saves");
+    CHECK(lx::model_from_device_id(true, lx::kDeviceSeriesXDevkit) == lx::Model::series_x_devkit &&
+              lx::model_from_device_id(true, 0x768BAE26) == lx::Model::xbox_one &&
+              std::string(lx::model_name(lx::Model::series_x_devkit)) == "Xbox Series X dev kit" &&
+              std::string(lx::model_name(lx::Model::xbox_one)) == "Xbox One family",
+          "the dev kit and Xbox One ids and their names");
+
+    // (the Renderer row: what launcher.ini saves, what it reads back, and RX_D3D12, the switch play() gives the game
+    // module before it loads it: 1 the native Direct3D 12 back end, 0 the Vulkan back end over Mesa's Dozen)
+    CHECK(std::string(lx::modules::renderer_settings_key(lx::modules::Renderer::d3d12)) == "d3d12" &&
+              std::string(lx::modules::renderer_settings_key(lx::modules::Renderer::vulkan_dozen)) == "vulkan",
+          "the renderer's launcher.ini keys");
+    CHECK(lx::modules::renderer_from_settings_key("d3d12") == lx::modules::Renderer::d3d12 &&
+              lx::modules::renderer_from_settings_key("vulkan") == lx::modules::Renderer::vulkan_dozen &&
+              lx::modules::renderer_from_settings_key("junk") == lx::modules::Renderer::vulkan_dozen,
+          "renderer keys round-trip, junk is Vulkan + Dozen");
+    CHECK(std::wstring(lx::modules::renderer_env_value(lx::modules::Renderer::d3d12)) == L"1" &&
+              std::wstring(lx::modules::renderer_env_value(lx::modules::Renderer::vulkan_dozen)) == L"0",
+          "RX_D3D12 is 1 only for the Direct3D 12 back end");
+    CHECK(std::string(lx::modules::renderer_display_name(lx::modules::Renderer::d3d12)) == "D3D12" &&
+              std::string(lx::modules::renderer_display_name(lx::modules::Renderer::vulkan_dozen)) == "Vulkan + Dozen",
+          "the Renderer row's two names");
     CHECK(lx::series_s().memory_mb < lx::series_x().memory_mb && lx::series_s().compile_jobs < lx::series_x().compile_jobs,
           "the Series S asks for less than the Series X");
     CHECK(lx::series_s().memory_mb == 5120 && lx::series_s().renderer_memory_mb == 2048 && lx::series_s().compile_jobs == 1 &&
@@ -76,6 +103,41 @@ int main() {
           "missing keys are added");
     CHECK(lx::apply_options(after, lx::series_s()) == after, "applying twice changes nothing");
     CHECK(lx::apply_options(after, lx::series_x()).find("output_res=2560x1440\n") != std::string::npos, "switching modes rewrites");
+    CHECK(lx::apply_options("", lx::series_s()) ==
+              "quality_preset=1\noutput_res=1920x1080\nframe_rate_cap=0\nhandheld_profile=0\n",
+          "an empty options file gets every profile line, in its order");
+    const std::string kept = lx::apply_options("; the player's settings\n\nquality_preset=5\n", lx::series_x());
+    CHECK(kept.rfind("; the player's settings\n", 0) == 0 && kept.find("\n\nquality_preset=2\n") != std::string::npos,
+          "comments and blank lines stay where they were");
+
+    // (launcher.ini: what the launcher saves and reads back -- the mode, the renderer and the two chosen folders)
+    {
+        lx::AppSettings s;
+        s.mode = lx::Mode::series_x;
+        s.renderer = lx::modules::Renderer::d3d12;
+        s.romfs = "E:\\OoT\\romfs";
+        s.exefs = "E:\\OoT\\exefs";
+        const std::string text = lx::format_settings(s);
+        CHECK(text == "mode=series_x\nrenderer=d3d12\nromfs=E:\\OoT\\romfs\nexefs=E:\\OoT\\exefs\n",
+              "launcher.ini is written in the launcher's order");
+        const lx::AppSettings back = lx::parse_settings(text);
+        CHECK(back.mode == lx::Mode::series_x && back.renderer == lx::modules::Renderer::d3d12 && back.romfs == s.romfs &&
+                  back.exefs == s.exefs,
+              "launcher.ini round-trips its four lines");
+        const lx::AppSettings crlf = lx::parse_settings("mode=auto\r\nrenderer=vulkan\r\nromfs=D:\\g\\romfs\r\nexefs=\r\n");
+        CHECK(crlf.mode == lx::Mode::automatic && crlf.renderer == lx::modules::Renderer::vulkan_dozen &&
+                  crlf.romfs == "D:\\g\\romfs" && crlf.exefs.empty(),
+              "a Windows line ending and an empty folder are read");
+        const lx::AppSettings junk = lx::parse_settings("mode=series_z\nrenderer=metal\n");
+        CHECK(junk.mode == lx::Mode::automatic && junk.renderer == lx::modules::Renderer::vulkan_dozen,
+              "a mode or renderer this version does not know falls back to the safe one");
+        const lx::AppSettings legacy = lx::parse_settings("game=D:\\games\\OoT\n");
+        CHECK(legacy.romfs == "D:\\games\\OoT\\romfs" && legacy.exefs == "D:\\games\\OoT\\exefs",
+              "an old game= line still gives its romfs and exefs folders");
+        const lx::AppSettings separate = lx::parse_settings("game=D:\\old\nromfs=E:\\new\\romfs\n");
+        CHECK(separate.romfs == "E:\\new\\romfs" && separate.exefs == "D:\\old\\exefs",
+              "a saved folder wins over the old line's");
+    }
 
     // (a console as fast per thread as the PC, one file at a time: the PC's 15 minutes times its 24 threads, scaled by
     // 587 ms with all threads against 259 ms on one)
@@ -121,6 +183,47 @@ int main() {
     CHECK(exefs.size() == 4 && oot_exefs && copy2_exefs && separate_exefs && installed_exefs,
           "ExeFS folders include Longshot/game and can be on another drive");
     CHECK(lx::module_path(drive) == drive / "Longshot" / "game" / "longshot_game.dll", "the module's place on the drive");
+    CHECK(lx::work_folder(drive) == drive / "Longshot" / "work" && lx::game_out(drive) == drive / "Longshot" / "game" &&
+              lx::module_path(drive).parent_path() == lx::game_out(drive),
+          "build output and the module stay under Longshot on the ROMFS drive");
+
+    // (how far the search goes, and what it passes over: its depth, its folder names' case, Windows' own folders)
+    const fs::path depth_drive = fs::temp_directory_path() / "longshot_xbox_test_depth";
+    fs::remove_all(depth_drive);
+    touch(depth_drive / "one" / "romfs" / "a.bin", 1);
+    touch(depth_drive / "two" / "three" / "romfs" / "b.bin", 1);
+    touch(depth_drive / "four" / "five" / "six" / "romfs" / "c.bin", 1);
+    const auto by_default = lx::find_romfs_folders({depth_drive});
+    CHECK(by_default.size() == 2 && by_default[0].folder == depth_drive / "one" / "romfs" &&
+              by_default[1].folder == depth_drive / "two" / "three" / "romfs",
+          "the default search finds romfs two folders down, not three, and sorts them");
+    CHECK(lx::find_romfs_folders({depth_drive}, 1).size() == 1, "a depth of one stops below the first level");
+    CHECK(lx::find_romfs_folders({depth_drive}, 3).size() == 3, "a deeper search finds the third-level folder");
+    touch(depth_drive / "Case" / "ROMFS" / "a.bin", 2);
+    touch(depth_drive / "System Volume Information" / "romfs" / "a.bin", 1);
+    touch(depth_drive / "$RECYCLE.BIN" / "romfs" / "a.bin", 1);
+    bool case_found = false, system_found = false;
+    for (const auto& f : lx::find_romfs_folders({depth_drive})) {
+        case_found |= f.folder == depth_drive / "Case" / "ROMFS" && f.bytes == 2;
+        const std::wstring parent = f.folder.parent_path().filename().wstring();
+        system_found |= parent == L"System Volume Information" || parent == L"$RECYCLE.BIN";
+    }
+    CHECK(case_found, "a ROMFS folder's name is matched whatever its case");
+    CHECK(!system_found, "Windows' own folders on the drive are skipped");
+    // (an ExeFS folder needs its main file; its name's case does not matter and its size is not counted)
+    touch(depth_drive / "good" / "exefs" / "main", 10);
+    touch(depth_drive / "mixed" / "ExeFS" / "main", 11);
+    touch(depth_drive / "nomain" / "exefs" / "other.bin", 12);
+    const auto exefs_found = lx::find_exefs_folders({depth_drive});
+    bool good = false, mixed = false, nomain = false;
+    for (const auto& f : exefs_found) {
+        good |= f.folder == depth_drive / "good" / "exefs" && f.bytes == 0 && f.drive_root == depth_drive;
+        mixed |= f.folder == depth_drive / "mixed" / "ExeFS";
+        nomain |= f.folder == depth_drive / "nomain" / "exefs";
+    }
+    CHECK(exefs_found.size() == 2 && good && mixed && !nomain,
+          "an ExeFS folder needs main, whatever the case of its name, and its size is not counted");
+    fs::remove_all(depth_drive);
     fs::remove_all(drive);
     fs::remove_all(other_drive);
 

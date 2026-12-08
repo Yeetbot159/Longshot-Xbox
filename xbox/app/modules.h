@@ -27,6 +27,14 @@ namespace longshot_xbox::modules {
 //   d3d12:        the native Direct3D 12 back end (longshot_d3d12.dll), no Vulkan ICD
 enum class Renderer { vulkan_dozen, d3d12 };
 
+// The Renderer row's choices, portable so the PC test checks what the launcher saves, reads back and starts the game
+// with: launcher.ini's renderer= value, the name the row shows, and the value of RX_D3D12 (the switch the game module and
+// gpu/d3d12's back end read: 1 the native Direct3D 12 back end, 0 the Vulkan back end over Mesa's Dozen).
+inline const char* renderer_settings_key(Renderer r) { return r == Renderer::d3d12 ? "d3d12" : "vulkan"; }
+inline Renderer renderer_from_settings_key(const std::string& key) { return key == "d3d12" ? Renderer::d3d12 : Renderer::vulkan_dozen; }
+inline const wchar_t* renderer_env_value(Renderer r) { return r == Renderer::d3d12 ? L"1" : L"0"; }
+inline const char* renderer_display_name(Renderer r) { return r == Renderer::d3d12 ? "D3D12" : "Vulkan + Dozen"; }
+
 struct Config {
     std::wstring folder;                              // the package's folder: longshot_vk.dll, longshot_d3d12.dll, vulkan_dzn.dll, longshot_tls.dll
     std::wstring local_state;                         // Mesa's cache path for SHGetFolderPathA(CSIDL_LOCAL_APPDATA)
