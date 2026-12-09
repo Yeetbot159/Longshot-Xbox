@@ -1,0 +1,6 @@
+; The YeetShot game module (xbox): the three exports the app (xbox/app) loads via the loader.
+LIBRARY longshot_game
+EXPORTS
+    longshot_uwp_set_platform
+    longshot_uwp_main
+    longshot_uwp_win32
