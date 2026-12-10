@@ -440,7 +440,7 @@ pel_module* load(const std::wstring& path, char* err, size_t errlen) {
     std::lock_guard lk(g_mu);
     pel_options opt{};
     opt.resolve = resolve;
-    opt.tls = nullptr;   // (the game module: built with -femulated-tls)
+    opt.tls = tls_slot();   // (the game's Rust keeps real thread-locals, so the module takes the TLS slot as Dozen does)
     return pel_load_file(path.c_str(), &opt, err, errlen);
 }
 

@@ -38,6 +38,7 @@ int hos_mouse_pointer(MkwVkPointer *out) {
 }
 void hos_mouse_game_menu(void) {}
 void hos_mouse_game_menu_gone(void) {}
+int hos_mouse_in_game_menu(void) { return 0; }   /* (no mouse on the console) */
 int hos_mouse_wheel_take(void) { return 0; }
 int hos_mouse_game_pointer(int *x, int *y, int *w, int *h, uint32_t *pressed, int *wheel) {
     *x = *y = *w = *h = 0, *pressed = 0, *wheel = 0;
@@ -48,6 +49,46 @@ int hos_mouse_game_pointer(int *x, int *y, int *w, int *h, uint32_t *pressed, in
 void hos_display_paste(void) {
     char text[1024];
     if (hos_text_focus() && hos_uwp && hos_uwp->clipboard_get && hos_uwp->clipboard_get(text, sizeof text)) hos_text_put_utf8(text, 1);
+}
+/* (the game wrote the clipboard: host/uwp/win32_uwp.c's SetClipboardData already gave it to the app, so the display has
+   nothing more to do; and the first frame needs no window shown or hidden) */
+void hos_display_clipboard(void) {}
+void hos_display_first_frame(void) {}
+
+/* ---- the rest of the desktop's window, none on the console ---- */
+
+void hos_monitor_prepare(void) {}
+void hos_display_cursor(uint32_t shape) { (void)shape; }
+void hos_display_text_area(void) {}
+int hos_mouse_left_held(void) { return 0; }
+int hos_window_minimized(void) { return 0; }
+int hos_window_menu_mouse(int free, int esc_opened) {
+    (void)free, (void)esc_opened;
+    return 0;
+}
+void hos_window_restart(void) {}
+void hos_window_quit(void) {}
+
+int hos_screen_primary(int *width, int *height) {
+    if (hos_uwp && hos_uwp->window_size) {
+        hos_uwp->window_size(width, height);
+        return 1;
+    }
+    return 0;
+}
+int hos_screen_mode(int index, int *width, int *height) {
+    return index == 0 ? hos_screen_primary(width, height) : 0;
+}
+
+/* ---- the mods' popped-out system windows: none (the app is the only window) ---- */
+
+int hos_display_popouts_able(void) { return 0; }
+int hos_display_popouts(const struct MkwUiPopoutAsk *want, uint32_t nwant, MkwVkPopout *got, uint32_t max) {
+    (void)want, (void)nwant, (void)got, (void)max;
+    return 0;
+}
+void hos_display_popout_show(uint64_t key, const void *bgra, uint32_t w, uint32_t h, uint32_t stride) {
+    (void)key, (void)bgra, (void)w, (void)h, (void)stride;
 }
 
 /* ---- the renderer's window bridge ---- */

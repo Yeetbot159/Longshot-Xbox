@@ -23,8 +23,47 @@
 #ifdef _WIN32
 #include <shellapi.h>
 #endif
+#ifdef LONGSHOT_UWP
+/* (no FFmpeg or Media Foundation in the app container: the movies are all AV1, decoded on dav1d alone (host/dav1d_av1.c);
+   the VP8/VP9 decoders are not used, so their HLE entries return "no decoder". The FFmpeg types stay minimal: the code
+   only touches the fields below through the dav1d path.) */
+typedef struct AVCodecContext AVCodecContext;
+struct SwsContext;
+enum AVCodecID { AV_CODEC_ID_AV1 = 1, AV_CODEC_ID_VP8 = 2, AV_CODEC_ID_VP9 = 3 };
+typedef struct AVPacket {
+    uint8_t *data;
+    int size;
+    int64_t pts;
+} AVPacket;
+typedef struct AVFrame {
+    uint8_t *data[8];
+    int linesize[8];
+    int width, height, format;
+    int64_t pts;
+} AVFrame;
+#define AV_PIX_FMT_NV12 0
+#define AV_PIX_FMT_YUV420P 1
+#define AV_PIX_FMT_YUVA420P 2
+#define AV_PIX_FMT_RGBA 3
+#define AV_INPUT_BUFFER_PADDING_SIZE 64
+/* (the packet's own memory, as FFmpeg's av_new_packet/av_packet_free do, for the dav1d path) */
+static inline AVPacket *av_packet_alloc(void) { return (AVPacket *)calloc(1, sizeof(AVPacket)); }
+static inline int av_new_packet(AVPacket *pkt, int size) {
+    pkt->data = (uint8_t *)malloc((size_t)size + AV_INPUT_BUFFER_PADDING_SIZE);
+    pkt->size = pkt->data ? size : 0;
+    return pkt->data ? 0 : -1;
+}
+static inline void av_packet_free(AVPacket **p) {
+    if (p && *p) {
+        free((*p)->data);
+        free(*p);
+        *p = NULL;
+    }
+}
+#else
 #include <libavcodec/avcodec.h>
 #include <libswscale/swscale.h>
+#endif
 #ifndef LONGSHOT_ENV_H   /* (env_on: the switches' one rule) */
 #include "../gpu/vk/compat/longshot_env.h"
 #endif
@@ -95,12 +134,14 @@ static DWORD WINAPI av1_notice(LPVOID unused) {
     return 0;
 }
 #endif
-/* (longshot) host/mf_av1.c: AV1 on Media Foundation, as the static FFmpeg has no AV1 decoder */
+/* (longshot) host/mf_av1.c: AV1 on Media Foundation, as the static FFmpeg has no AV1 decoder (desktop only) */
 typedef void (*mf_av1_picture_fn)(void *user, const uint8_t *y, const uint8_t *uv, int w, int h, int stride, int64_t pts);
+#ifndef LONGSHOT_UWP
 void *mf_av1_open(int w, int h);
 void mf_av1_decode(void *m, const uint8_t *data, size_t n, int64_t pts, mf_av1_picture_fn fn, void *user);
 void mf_av1_flush(void *m);
 void mf_av1_close(void *m);
+#endif
 /* (longshot) an AV1 decoder of our own, when FFmpeg has none: dav1d (host/dav1d_av1.c, when the build has it), else
    Media Foundation. The same calls for both */
 typedef struct {
@@ -120,7 +161,9 @@ static const Av1Decoder av1_decoders[] = {
 #ifdef LONGSHOT_DAV1D
     {"dav1d", dav1d_av1_open, dav1d_av1_decode, dav1d_av1_flush, dav1d_av1_close},
 #endif
+#ifndef LONGSHOT_UWP
     {"Media Foundation", mf_av1_open, mf_av1_decode, mf_av1_flush, mf_av1_close},
+#endif
 };
 
 static int64_t movie_totals[5];   /* (longshot) the performance summary's: hos_movie_stats, below */
@@ -257,7 +300,9 @@ HLE(_ZN2nn5codec26InitializeDecoderImagePoolEPNS0_25VideoDecoderImagePoolTypeEPv
 }
 HLE(_ZN2nn5codec24FinalizeDecoderImagePoolEPNS0_25VideoDecoderImagePoolTypeE) {
     Pool *o = (Pool *)host_of(ARG(0), POOL_MAGIC);
+#ifndef LONGSHOT_UWP
     if (o && o->sws) sws_freeContext(o->sws);
+#endif
     if (o) free(o->rgba), free(o->nv12), free(o);
     set_host(ARG(0), POOL_MAGIC, NULL);
 }
@@ -268,6 +313,7 @@ static SRWLOCK pool_rgba_lock = SRWLOCK_INIT;
 static void pool_rgba(Pool *o) {
     AcquireSRWLockExclusive(&pool_rgba_lock);
     if (o->rgba_stale && o->rgba && o->nv12) {
+#ifndef LONGSHOT_UWP
         if (!o->sws)
             o->sws = sws_getContext(o->w, o->h, AV_PIX_FMT_NV12, o->w, o->h, AV_PIX_FMT_RGBA, SWS_BILINEAR, NULL, NULL, NULL);
         const uint8_t *src[4] = {o->nv12, o->nv12 + (size_t)o->w * o->h, NULL, NULL};
@@ -275,6 +321,7 @@ static void pool_rgba(Pool *o) {
         uint8_t *dst[4] = {o->rgba, NULL, NULL, NULL};
         int dst_stride[4] = {o->w * 4, 0, 0, 0};
         if (o->sws) sws_scale(o->sws, src, src_stride, 0, o->h, dst, dst_stride);
+#endif
         o->rgba_stale = 0;
     }
     ReleaseSRWLockExclusive(&pool_rgba_lock);
@@ -344,6 +391,9 @@ HLE(_ZN2nn5codec26ReadDecoderOutputImageNv12EPKNS0_25VideoDecoderImagePoolTypeEj
 static void dec_init_sized(Ctx *c, enum AVCodecID id, const char *what, int w, int h);
 static void dec_init(Ctx *c, enum AVCodecID id, const char *what) { dec_init_sized(c, id, what, 0, 0); }
 static void dec_init_sized(Ctx *c, enum AVCodecID id, const char *what, int w, int h) {
+    Dec *d = (Dec *)calloc(1, sizeof *d);
+    InitializeSRWLock(&d->lock);
+#ifndef LONGSHOT_UWP
     const AVCodec *codec = NULL;
 #ifndef _WIN32   /* (linux) FFmpeg's own AV1 decoder needs a hardware context, and there is no Media Foundation to fall
                     back on: dav1d, else libaom, by name */
@@ -351,17 +401,16 @@ static void dec_init_sized(Ctx *c, enum AVCodecID id, const char *what, int w, i
     if (!codec && id == AV_CODEC_ID_AV1) codec = avcodec_find_decoder_by_name("libaom-av1");
 #endif
     if (!codec) codec = avcodec_find_decoder(id);
-    Dec *d = (Dec *)calloc(1, sizeof *d);
-    InitializeSRWLock(&d->lock);
     if (codec) {
         d->ctx = avcodec_alloc_context3(codec);
         d->ctx->thread_count = id == AV_CODEC_ID_AV1 ? 8 : 4;   /* (1080p AV1 in software) */
         if (avcodec_open2(d->ctx, codec, NULL) < 0) avcodec_free_context(&d->ctx);
     }
+#endif
     for (size_t i = 0; !d->ctx && !d->mf && id == AV_CODEC_ID_AV1 && i < sizeof av1_decoders / sizeof av1_decoders[0]; i++)
         if ((d->mf = av1_decoders[i].open(w, h))) d->av1 = &av1_decoders[i];
 #ifdef _WIN32
-    if (!d->ctx && !d->mf && id == AV_CODEC_ID_AV1) {   /* (no AV1 decoder in Windows: the movies would be black, with sound) */
+    if (!d->ctx && !d->mf && id == AV_CODEC_ID_AV1) {   /* (no AV1 decoder: the movies would be black, with sound) */
         static volatile LONG told;
         if (!InterlockedExchange(&told, 1)) {
             hos_log("video: no AV1 decoder: install Microsoft's free AV1 Video Extension for the movies");
@@ -370,13 +419,20 @@ static void dec_init_sized(Ctx *c, enum AVCodecID id, const char *what, int w, i
         }
     }
 #endif
+#ifndef LONGSHOT_UWP
     d->pkt = av_packet_alloc();
     d->frame = av_frame_alloc();
+#endif
     set_host(ARG(0), DEC_MAGIC, d);
     static int logged;
     if (logged++ < 4)
+#ifdef LONGSHOT_UWP
+        hos_log("video: %s decoder %s%s (%dx%d)", what, d->mf ? "ready on " : "not available",
+                d->mf ? d->av1->name : "", w, h);
+#else
         hos_log("video: %s decoder %s%s (%dx%d)", what, d->ctx || d->mf ? "ready on " : "not available in this FFmpeg",
                 d->ctx ? d->ctx->codec->name : d->mf ? d->av1->name : "", w, h);
+#endif
     RET(0);
 }
 /* (longshot) the input limit (above) */
@@ -448,11 +504,13 @@ static void dec_finalize(Ctx *c) {
     ready_event_give_back(d->ready);
     for (int i = 0; i < d->qn; i++) picture_free(&d->queue[(d->qhead + i) % MAX_QUEUE]);
     picture_free(&d->last_picture);
+#ifndef LONGSHOT_UWP
     if (d->sws) sws_freeContext(d->sws);
     avcodec_free_context(&d->ctx);
-    if (d->mf) d->av1->close(d->mf);
     av_packet_free(&d->pkt);
     av_frame_free(&d->frame);
+#endif
+    if (d->mf) d->av1->close(d->mf);
     free(d);
     set_host(ARG(0), DEC_MAGIC, NULL);
 }
@@ -465,11 +523,13 @@ static void queue_frame(Dec *d, const AVFrame *f) {
     const char *rgba_env = getenv("HOS_VIDEO_RGBA");
     const int force_rgba = rgba_env && !env_value_off(rgba_env);
     const int lazy_rgba = !force_rgba && (nv12_src || yuv420);
+#ifndef LONGSHOT_UWP
     if (!lazy_rgba && (!d->sws || d->sws_w != w || d->sws_h != h || d->sws_fmt != f->format)) {
         if (d->sws) sws_freeContext(d->sws);
         d->sws = sws_getContext(w, h, (enum AVPixelFormat)f->format, w, h, AV_PIX_FMT_RGBA, SWS_BILINEAR, NULL, NULL, NULL);
         d->sws_w = w, d->sws_h = h, d->sws_fmt = f->format;
     }
+#endif
     Picture p = {0};
     p.w = w, p.h = h, p.pts = f->pts;
     const size_t nv12_size = (size_t)w * h * 3 / 2;
@@ -485,7 +545,9 @@ static void queue_frame(Dec *d, const AVFrame *f) {
     if ((w | h) & 1) memset(p.nv12, 0, nv12_size);
     uint8_t *dst[4] = {p.rgba, NULL, NULL, NULL};
     int dst_stride[4] = {w * 4, 0, 0, 0};
+#ifndef LONGSHOT_UWP
     if (d->sws && p.rgba) sws_scale(d->sws, (const uint8_t *const *)f->data, f->linesize, 0, h, dst, dst_stride);
+#endif
     if (nv12_src) {   /* (longshot: Media Foundation's pictures) */
         for (int y = 0; y < h; y++) memcpy(p.nv12 + (size_t)y * w, f->data[0] + (size_t)y * f->linesize[0], (size_t)w);
         for (int y = 0; y < h / 2; y++)
@@ -558,12 +620,14 @@ static void mf_picture(void *user, const uint8_t *y, const uint8_t *uv, int w, i
     f.linesize[0] = f.linesize[1] = stride;
     queue_frame((Dec *)user, &f);
 }
+#ifndef LONGSHOT_UWP
 static void drain(Dec *d) {
     while (avcodec_receive_frame(d->ctx, d->frame) == 0) {
         queue_frame(d, d->frame);
         av_frame_unref(d->frame);
     }
 }
+#endif
 /* the oldest submissions decoded until a picture comes out (or none are left). The stream's end is taken as soon as
    it is next, pictures queued or not: the last picture decoded must carry the last flag, as the hardware's does. Media
    Foundation's decoder holds nothing back, so waiting for an empty queue gave the flag only to a buffer handed out
@@ -595,7 +659,9 @@ static void decode_next(Dec *d) {
             } else {
                 d->av1->decode(d->mf, NULL, 0, 0, mf_picture, d);
             }
-        } else if (n->pkt) {
+        }
+#ifndef LONGSHOT_UWP
+        else if (n->pkt) {
             if (avcodec_send_packet(d->ctx, n->pkt) == AVERROR(EAGAIN)) {
                 drain(d);
                 avcodec_send_packet(d->ctx, n->pkt);
@@ -607,6 +673,7 @@ static void decode_next(Dec *d) {
             drain(d);
             avcodec_flush_buffers(d->ctx);
         }
+#endif
         if (d->worker_busy) AcquireSRWLockExclusive(&d->lock);
         if (last && !d->worker_quit) {
             d->eos = 1;
@@ -711,7 +778,11 @@ static void movie_report(Dec *d) {
         hos_log("video: a movie of %lld pictures on %s: %.1f ms to decode each (worst %.1f), one shown every %.1f ms%s; "
                 "%lld skipped to keep up with its sound; %lld submissions put off while %d waited; %lld times the last "
                 "shown again, the next ahead of its clock", (long long)d->decoded,
+#ifdef LONGSHOT_UWP
+                d->mf ? d->av1->name : "no decoder", each, (double)d->decode_worst_ns / 1e6,
+#else
                 d->ctx ? d->ctx->codec->name : d->mf ? d->av1->name : "no decoder", each, (double)d->decode_worst_ns / 1e6,
+#endif
                 every, each > every ? " (slower than it plays)" : "", (long long)d->skipped, (long long)d->refused,
                 input_limit(), (long long)d->held);
         /* (longshot) the pictures' pace as the game took them: a movie that shows ten pictures a second while the frames
@@ -864,8 +935,12 @@ static void dec_flush(Ctx *c, const char *what) {
                     (unsigned long long)c->x[30]);
         d->log_submits = 8;
         movie_report(d);
+#ifndef LONGSHOT_UWP
         if (d->ctx) avcodec_flush_buffers(d->ctx);
         else d->av1->flush(d->mf);
+#else
+        d->av1->flush(d->mf);
+#endif
         pending_free(d);
         overflow_clear(d);
         for (int i = 0; i < d->qn; i++) picture_free(&d->queue[(d->qhead + i) % MAX_QUEUE]);

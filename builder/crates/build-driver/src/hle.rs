@@ -95,7 +95,8 @@ pub fn for_exefs(
     r: &build_core::report::Reporter,
 ) -> build_core::Result<BTreeSet<String>> {
     let modules = game_files::nso::load_exefs(exefs)?;
-    let set = hle_set(&modules, &Host::read(&root.join("host"))?);
+    let xbox = std::env::var("LONGSHOT_XBOX").as_deref() == Ok("1");
+    let set = hle_set(&modules, &Host::read(&root.join("host"), xbox)?);
     if !set.unused.is_empty() {
         r.log(format!(
             "host/ defines {} HLE functions for symbols no module has (unused): {}",

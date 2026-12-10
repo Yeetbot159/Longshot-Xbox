@@ -183,6 +183,10 @@ pub struct Settings {
     /// The builder's stamp the game says in its channel's `hello` (`LONGSHOT_BUILD_STAMP` in `host/version.c`): set by
     /// the driver from the record's stamp, which the builder that starts the game compares it with. `None`: none.
     pub build_stamp: Option<String>,
+    /// `LONGSHOT_XBOX=1`: the game as the Xbox app's module, `longshot_game.dll` (host/uwp in place of host/display.c,
+    /// linked against the UWP import library; no renderer, which the app's package carries). The game's Rust keeps real
+    /// thread-locals, so the app loads the module with a TLS slot (xbox/app, `longshot_tls.dll`).
+    pub xbox: bool,
 }
 
 /// An on/off switch, the game's rule (`gpu/vk/compat/longshot_env.h`): unset or off ([`build_core::switch`]) is off,
@@ -258,6 +262,7 @@ impl Settings {
             jobs_env: get("LONGSHOT_JOBS"),
             version: get("LONGSHOT_VERSION"),
             build_stamp: None,
+            xbox: get("LONGSHOT_XBOX").as_deref() == Some("1"),
         }
     }
 }

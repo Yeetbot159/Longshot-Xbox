@@ -591,9 +591,10 @@ __attribute__((visibility("default"))) const MkwVkRenderer *mkwvk_init(const Mkw
 #endif
 #endif
 
-#ifndef _WIN32
-/* (linux) what start() is given in place of a window handle (host/posix/display_sdl.c): the window makes the
-   surface (SDL_Vulkan_CreateSurface: X11 or Wayland) and says its size in pixels */
+#if !defined(_WIN32) || defined(LONGSHOT_UWP)
+/* (linux, and the Xbox UWP module) what start() is given in place of a window handle (host/posix/display_sdl.c,
+   host/uwp/display_uwp.c): the window makes the surface (SDL_Vulkan_CreateSurface: X11 or Wayland; the app's
+   create_vk_surface on the console) and says its size in pixels */
 #define MKWVK_WINDOW_VERSION 3
 typedef struct MkwVkWindow {
     uint32_t version;   /* MKWVK_WINDOW_VERSION */

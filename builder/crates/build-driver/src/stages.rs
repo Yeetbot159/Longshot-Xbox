@@ -322,6 +322,7 @@ fn unicode_switches(env_os: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Resu
 fn lift_options_from(ask: &LiftAsk, env: &dyn Fn(&str) -> Option<String>) -> Result<lift::whole::LiftOptions> {
     let mut o = lift::whole::LiftOptions::new(&ask.image, &ask.gen_dir);
     o.host = Some(ask.root.join("host"));
+    o.xbox = env("LONGSHOT_XBOX").is_some_and(|v| v == "1");
     o.tables = Some(ask.root.join("game"));
     o.npdm = Some(ask.npdm.clone());
     o.jobs = ask.jobs.max(1);

@@ -141,6 +141,8 @@ pub struct Built {
     pub game: Option<PathBuf>,
     /// The game module beside it (`game.so`), when the lifted game is linked apart ([`GameLink::Module`]).
     pub game_module: Option<PathBuf>,
+    /// The Xbox app's module (`longshot_game.dll`), when the game is linked as one (`LONGSHOT_XBOX=1`).
+    pub uwp_module: Option<PathBuf>,
     /// The renderer's module, when linked.
     pub renderer: Option<PathBuf>,
     /// The keys of every object this build used: what a store's clean-up of this work folder keeps.
@@ -665,7 +667,7 @@ pub fn run(o: &Options, r: &Reporter) -> Result<Outcome> {
                 .collect();
             Ok(Outcome::Failed(f))
         }
-        Ok(Linked { game, game_module, renderer }) => Ok(Outcome::Built(Built {
+        Ok(Linked { game, game_module, uwp_module, renderer }) => Ok(Outcome::Built(Built {
             units: units.len(),
             compiled: compiled + retried,
             retried,
@@ -673,6 +675,7 @@ pub fn run(o: &Options, r: &Reporter) -> Result<Outcome> {
             seconds: compile::since(t0),
             game,
             game_module,
+            uwp_module,
             renderer,
             keys: used,
         })),
@@ -1043,6 +1046,7 @@ fn beside(from: &Path, to: &Path) -> Result<()> {
 struct Linked {
     game: Option<PathBuf>,
     game_module: Option<PathBuf>,
+    uwp_module: Option<PathBuf>,
     renderer: Option<PathBuf>,
 }
 
@@ -1066,6 +1070,7 @@ fn links(
 ) -> Result<Links> {
     let s = &o.settings;
     let linux = !tc.windows;
+    let uwp = s.xbox && tc.windows;
     let log = |t: &str| r.log(t);
     let objs = |m: Module| p.units.iter().filter(|u| u.module == m).map(|u| u.object.clone()).collect::<Vec<_>>();
     // (lld's own threads: the link runs alone, after the compile, with the build's workers)
@@ -1094,6 +1099,7 @@ fn links(
     };
     let mut game = None;
     let mut game_module = None;
+    let mut uwp_module = None;
     // (RX_GAME_MODULE: the module first, whose imports the executable then keeps and exports)
     let mut import_files = Vec::new();
     let mut imports = link::Imports::default();
@@ -1110,6 +1116,15 @@ fn links(
         game_module = Some(so);
     }
     if p.link_game {
+        if uwp {
+            // (LONGSHOT_XBOX=1: the whole game as the app's module, host/uwp's window and exports inside, linked against
+            // the UWP import library alone and the C++ runtime's DLLs, no renderer)
+            let dll = l.out.join(UWP_GAME_DLL);
+            match link_uwp_module(o, r, tc, l, p, cc_id, &threads, &rust, &dll)? {
+                Ok(()) => uwp_module = Some(dll),
+                Err(f) => return Ok(Err(f)),
+            }
+        } else {
         let exe = l.out.join(game_exe_name(linux));
         let rsp = l.out.join("objs.rsp");
         link::response_file(&rsp, &objs(Module::Game))?;
@@ -1244,12 +1259,13 @@ fn links(
             }
         }
         game = Some(exe);
+        }
     }
     let module = match link_renderer(o, r, tc, l, p, cc_id, jobs)? {
         Ok(m) => m,
         Err(f) => return Ok(Err(f)),
     };
-    Ok(Ok(Linked { game, game_module, renderer: module }))
+    Ok(Ok(Linked { game, game_module, uwp_module, renderer: module }))
 }
 
 /// The file calls the confined game's file layer wraps (host/hos_file_linux.c), at the executable's link and the
@@ -1305,6 +1321,92 @@ pub fn linux_file_wraps() -> Vec<String> {
 
 /// The game module's file, beside the game's executable (host/game_module.c looks there).
 pub const GAME_MODULE_SO: &str = "game.so";
+
+/// The Xbox app's module (`LONGSHOT_XBOX=1`): the whole game in one DLL the app's loader maps and starts.
+pub const UWP_GAME_DLL: &str = "longshot_game.dll";
+
+/// The Xbox app's module (LONGSHOT_XBOX=1): the game's objects (host, game, the lift, host/uwp) linked `-shared` with
+/// `longshot_uwp_set_platform`, `longshot_uwp_main` and `longshot_uwp_win32` its exports (host/uwp/longshot_game.def),
+/// against the UWP import library (`libwindowsapp.a`) and the C++ runtime's DLLs rather than any desktop DLL. The game's
+/// Rust keeps real thread-locals, so the app loads the module with a TLS slot. `llvm-dlltool` then turns the `.def` into
+/// `longshot_game.lib`, the import library beside the DLL.
+fn link_uwp_module(
+    o: &Options,
+    r: &Reporter,
+    tc: &toolchain::Toolchain,
+    l: &Layout,
+    p: &plan::Plan,
+    cc_id: &str,
+    threads: &[String],
+    rust: &RustLink,
+    dll: &Path,
+) -> Result<std::result::Result<(), Failure>> {
+    let log = |t: &str| r.log(t);
+    let objs: Vec<PathBuf> =
+        p.units.iter().filter(|u| u.module == Module::Game).map(|u| u.object.clone()).collect();
+    let rsp = l.out.join("objs.rsp");
+    link::response_file(&rsp, &objs)?;
+    let def = l.root.join("host").join("uwp").join("longshot_game.def");
+    let rust_link = rust.get(o, r, tc, l)?;
+    let mut cmd = vec![tc.cc.display().to_string()];
+    cmd.extend(tc.native_target.iter().cloned());
+    cmd.extend(["-shared".into(), "-o".into(), dll.display().to_string()]);
+    // (the .def names the three exports; the map gives crash offsets back to guest addresses, as the exe's does)
+    cmd.extend(tc.linker(&[format!("/DEF:{}", def.display()), format!("/map:{}", dll.with_extension("map").display())]));
+    cmd.push(format!("@{}", rsp.display()));
+    cmd.extend(rust_link.iter().cloned());
+    // (dav1d: the AV1 movies' software decoder, pure C, from the FFmpeg tool's prefix)
+    if let Some(d) = &p.dav1d {
+        cmd.push(d.join("lib/libdav1d.a").display().to_string());
+    }
+    // (the C++ runtime as DLLs: libc++abi keeps real thread-locals, which a module loaded by hand cannot have; the
+    // package carries libc++.dll and libunwind.dll. Not -static: no desktop DLL may be named)
+    cmd.extend(["-lc++".into(), "-lunwind".into()]);
+    // (the UWP import library and the C runtime alone: user32, winmm, shell32 and the rest are host/uwp/win32_uwp.c's;
+    // winhttp for the mods' network engine, which probes it at run time and does without when the console has none)
+    cmd.extend([
+        "-nodefaultlibs".into(),
+        "-lmingw32".into(),
+        "-lmingwex".into(),
+        "-lucrt".into(),
+        "-lwindowsapp".into(),
+        "-lwinhttp".into(),
+        "-lclang_rt.builtins-x86_64".into(),
+    ]);
+    cmd.extend(threads.iter().cloned());
+    let t = Instant::now();
+    let res = link::run(&cmd, dll, cc_id, &log)?;
+    if !res.ok {
+        let text = compile::short(&res.said, 3000);
+        r.log(format!("the Xbox module's link FAILED ({:.0}s)", compile::since(t)));
+        r.log(text.as_str());
+        return Ok(link_failure_of(text));
+    }
+    if !res.skipped {
+        let mb = std::fs::metadata(dll).map_or(0, |m| m.len() >> 20);
+        r.log(format!("linked {}: {mb} MB ({:.0}s)", dll.display(), compile::since(t)));
+    }
+    // (the import library a consumer of the module links; made with llvm-dlltool from the same .def)
+    if let Some(dlltool) = tc.dlltool() {
+        let lib = dll.with_extension("lib");
+        let mut dt = build_core::child::command(&dlltool);
+        dt.arg("-m").arg("i386:x86-64").arg("-d").arg(&def).arg("-l").arg(&lib);
+        let out = build_core::child::output(&mut dt);
+        match out {
+            Ok(o) if o.status.success() => {
+                r.log(format!("the Xbox module's import library: {}", lib.display()));
+            }
+            Ok(o) => {
+                r.log(format!(
+                    "the Xbox module's import library did not write: {}",
+                    String::from_utf8_lossy(&o.stderr).trim()
+                ));
+            }
+            Err(e) => r.log(format!("the Xbox module's import library: {e}")),
+        }
+    }
+    Ok(Ok(()))
+}
 
 /// The game module (Linux): its objects linked `-shared` with ls_game_module its one export (the version script),
 /// its sections collected and its functions ordered by the guest profile as the one executable's are; and what it

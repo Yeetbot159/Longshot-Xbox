@@ -211,11 +211,19 @@ pub fn plan(i: &Inputs) -> Result<Plan> {
     let (o, tc, l) = (i.options, i.tc, i.layout);
     let st = &o.settings;
     let linux = !tc.windows;
+    // (LONGSHOT_XBOX: the whole game as the Xbox app's module, host/uwp in place of host/display.c, no renderer)
+    let uwp = st.xbox && tc.windows;
+    if uwp && tc.mingw.is_none() {
+        return Err(Error::player(
+            "xbox_needs_mingw",
+            "LONGSHOT_XBOX=1 builds longshot_game.dll with llvm-mingw: set LONGSHOT_MINGW to its folder.",
+        ));
+    }
     let mut p = Plan::default();
     let tp_cpu = &tc.third_party_cpu;
     let with_lift = !matches!(o.mode, Mode::RendererOnly);
     let game = !matches!(o.mode, Mode::RendererOnly);
-    let renderer = matches!(o.mode, Mode::Game | Mode::RendererOnly | Mode::DryRun | Mode::ThirdPartySet(_));
+    let renderer = !uwp && matches!(o.mode, Mode::Game | Mode::RendererOnly | Mode::DryRun | Mode::ThirdPartySet(_));
     let gen_dir = &l.gen_dir;
     let unit = |name: String, module, kind, cc: &Path, src: PathBuf, obj: &str, flags: Vec<String>| Unit {
         name,
@@ -527,17 +535,32 @@ fn plan_host(
     let (o, tc, l) = (i.options, i.tc, i.layout);
     let st = &o.settings;
     let linux = !tc.windows;
+    let uwp = st.xbox && !linux;
     let dav1d = packages::dav1d_windows(st);
     if let Some(d) = &dav1d {
         p.notes.push(format!("AV1 movies: dav1d ({})", d.display()));
     }
     p.dav1d = dav1d.clone();
-    let srcs = host_sources(host, posix, linux, dav1d.is_some());
+    let mut srcs = host_sources(host, posix, linux, dav1d.is_some());
+    if uwp {
+        // (host/uwp's window in place of host/display.c; no Media Foundation: AV1 movies decode on dav1d, and
+        // host/nn_video.c's VP8/VP9 decoders stand unused since every movie is AV1)
+        srcs.retain(|p| {
+            p.file_name().and_then(|f| f.to_str()).is_none_or(|f| !matches!(f, "display.c" | "mf_av1.c"))
+        });
+        let uwp_dir = l.r("host/uwp");
+        srcs.extend(sorted_files(&uwp_dir, |f| f.ends_with(".c")));
+    }
     // (the game's C, game/: its objects named game_<file>.o, beside the host's host_<file>.o)
     let game_dir = l.r("game");
     let mut hf = [tc.target.clone(), tc.cpu.clone()].concat();
     if linux {
         hf.extend([inc(posix), "-D_GNU_SOURCE".into()]);
+    }
+    if uwp {
+        // (the renderer's window bridge MkwVkWindow, which vk_api.h declares for UWP builds under LONGSHOT_UWP; the
+        // game's Rust keeps real thread-locals, so the module is loaded with a TLS slot rather than -femulated-tls)
+        hf.extend(["-DLONGSHOT_UWP".into(), inc(&l.r("host/uwp"))]);
     }
     // (the lift's headers: a64.h with the lift's choices in a64_config.h, so the host is built as the IR was written)
     hf.extend([inc(host), inc(&l.rt)]);
@@ -579,6 +602,10 @@ fn plan_host(
         }
         if let Some(d) = dav1d.as_ref().filter(|_| matches!(name.as_str(), "nn_video.c" | "dav1d_av1.c")) {
             f.extend(["-DLONGSHOT_DAV1D".to_string(), inc(&d.join("include"))]);
+        }
+        if uwp && name == "hos_main.c" {
+            // (host/uwp/uwp_entry.c exports longshot_uwp_main, which calls the game's main under this name)
+            f.push("-Dmain=hos_uwp_game_main".into());
         }
         // (RX_GAME_MODULE=1: the guest libc's hooks in the module beside their callers, against the module's own
         // tables: not the runtime's side of rt/a64.h)
@@ -1101,6 +1128,89 @@ mod tests {
         };
         let l = Layout::of(&o);
         plan(&Inputs { options: &o, tc: &tc, layout: &l, version: "-DV".into(), shader_stamp: None, vk_pgo: Pgo::Off })
+    }
+
+    #[test]
+    fn the_xbox_module_swaps_the_window_and_renames_main() {
+        let named = |p: &Plan, n: &str| p.units.iter().find(|u| u.name == n).cloned().unwrap_or_else(|| panic!("{n}"));
+        let has = |u: &Unit, f: &str| u.flags.iter().any(|x| x == f);
+        let d = crate::testdir("xbox-plan");
+        let gen_dir = d.join("gen");
+        std::fs::create_dir_all(&gen_dir).unwrap();
+        std::fs::write(gen_dir.join("units.txt"), "lifted_80000000.ll 5 10 k s 3\n").unwrap();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let mut o = Options::new(&root, &d);
+        o.gen_dir = gen_dir;
+        o.mode = Mode::GameOnly;
+        o.settings = crate::Settings::from_lookup(|n| match n {
+            "LONGSHOT_XBOX" => Some("1".into()),
+            _ => None,
+        });
+        let tc = Toolchain {
+            windows: true,
+            mingw: Some(PathBuf::from("mingw")),
+            cc: "clang".into(),
+            cxx: "clang++".into(),
+            cxx_mode: vec![],
+            target: vec![],
+            native_target: vec![],
+            native_link: vec![],
+            cpu: s(&["-march=x86-64-v3"]),
+            third_party_cpu: s(&["-march=x86-64-v3"]),
+            native_cpu: None,
+            nm: None,
+        };
+        let l = Layout::of(&o);
+        let p = plan(&Inputs { options: &o, tc: &tc, layout: &l, version: "-DV".into(), shader_stamp: None, vk_pgo: Pgo::Off })
+            .unwrap();
+        // (host/uwp's window in place of host/display.c; the app's exports are compiled in)
+        assert!(named(&p, "display_uwp.c").source.to_string_lossy().replace('\\', "/").ends_with("host/uwp/display_uwp.c"));
+        assert!(p.units.iter().any(|u| u.name == "uwp_entry.c") && p.units.iter().any(|u| u.name == "win32_uwp.c"));
+        assert!(p.units.iter().all(|u| u.name != "display.c"), "host/display.c is compiled");
+        // (Media Foundation is desktop-only: its AV1 decoder is out; dav1d decodes the AV1 movies instead, through
+        // host/nn_video.c, which stays)
+        assert!(p.units.iter().all(|u| u.name != "mf_av1.c"), "mf_av1.c is compiled");
+        assert!(p.units.iter().any(|u| u.name == "nn_video.c"), "nn_video.c is not compiled");
+        // (the game's main renamed for uwp_entry.c, the UWP window bridge define set)
+        let main = named(&p, "hos_main.c");
+        assert!(has(&main, "-Dmain=hos_uwp_game_main") && has(&main, "-DLONGSHOT_UWP"));
+        assert!(has(&named(&p, "display_uwp.c"), "-DLONGSHOT_UWP"));
+        // (no split, no renderer: the whole game in one module, the app's package has the renderer)
+        assert!(!p.split);
+        assert!(p.units.iter().all(|u| u.module == Module::Game));
+    }
+
+    #[test]
+    fn the_xbox_module_wants_llvm_mingw() {
+        let d = crate::testdir("xbox-no-mingw");
+        std::fs::create_dir_all(d.join("gen")).unwrap();
+        std::fs::write(d.join("gen/units.txt"), "lifted_80000000.ll 5 10 k s 3\n").unwrap();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let mut o = Options::new(&root, &d);
+        o.gen_dir = d.join("gen");
+        o.mode = Mode::GameOnly;
+        o.settings = crate::Settings::from_lookup(|n| match n {
+            "LONGSHOT_XBOX" => Some("1".into()),
+            _ => None,
+        });
+        let tc = Toolchain {
+            windows: true,
+            mingw: None,
+            cc: "clang".into(),
+            cxx: "clang++".into(),
+            cxx_mode: vec![],
+            target: vec![],
+            native_target: vec![],
+            native_link: vec![],
+            cpu: s(&["-march=x86-64-v3"]),
+            third_party_cpu: s(&["-march=x86-64-v3"]),
+            native_cpu: None,
+            nm: None,
+        };
+        let l = Layout::of(&o);
+        let e = plan(&Inputs { options: &o, tc: &tc, layout: &l, version: "-DV".into(), shader_stamp: None, vk_pgo: Pgo::Off })
+            .unwrap_err();
+        assert_eq!(e.code(), "xbox_needs_mingw", "{e:?}");
     }
 
     #[test]

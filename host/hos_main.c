@@ -438,6 +438,10 @@ static int narrow_paths_ok(int argc, char **argv) {
    too: the game never works those out itself (game/game.h game_builder_started). There is no other start, in an
    AppContainer or not. docs/dev/reference/build.md, "Only the builder starts the game" */
 static int started_by_builder(void) {
+#ifdef LONGSHOT_UWP
+    /* (the Xbox app is the launcher: it loads and starts the module itself, so there is no builder channel to claim) */
+    return 1;
+#else
     if (bc_claim() == 1) {
         if (game_builder_started()) return 1;
         fprintf(stderr, "longshot: the builder's channel could not be used (the line above says why): the game does not start\n");
@@ -458,6 +462,7 @@ static int started_by_builder(void) {
     }
 #endif
     return 0;
+#endif
 }
 
 /* (longshot) `longshot-builder game --wait-for-debugger`: LONGSHOT_WAIT_FOR_DEBUGGER=1 and the game waits here, its first

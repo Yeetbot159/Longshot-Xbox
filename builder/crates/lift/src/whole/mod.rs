@@ -69,6 +69,8 @@ pub struct LiftOptions {
     pub gen_dir: PathBuf,
     /// The host's sources (`host/`): the HLE functions it defines and its entry hooks. None: neither.
     pub host: Option<PathBuf>,
+    /// `LONGSHOT_XBOX=1`: the host's movie decoders are not built, so their symbols are the lift's import stubs.
+    pub xbox: bool,
     /// The site tables (`game`). None: no sites.
     pub tables: Option<PathBuf>,
     /// The mods' own sites the build took (their `sites.toml`s, in the list's order): placed after the game's own,
@@ -132,6 +134,7 @@ impl LiftOptions {
             image: image.into(),
             gen_dir: gen_dir.into(),
             host: None,
+            xbox: false,
             tables: None,
             mod_sites: Vec::new(),
             switches: switches::Switches::default(),
@@ -836,7 +839,7 @@ impl Texts {
                 let image =
                     image::Image::load(&self.o.image).map_err(|e| Error::format("the game's image", e.to_string()))?;
                 let host = match &self.o.host {
-                    Some(h) => Host::read(h)?,
+                    Some(h) => Host::read(h, self.o.xbox)?,
                     None => Host::default(),
                 };
                 let base = base_key(&self.o);
@@ -1005,7 +1008,7 @@ pub fn run_with(o: &LiftOptions, r: &Reporter) -> Result<(LiftOutcome, Option<Ar
     }
     let image = image::Image::load(&o.image).map_err(|e| Error::format("the game's image", e.to_string()))?;
     let host = match &o.host {
-        Some(h) => Host::read(h)?,
+        Some(h) => Host::read(h, o.xbox)?,
         None => Host::default(),
     };
     let base = base_key(o);

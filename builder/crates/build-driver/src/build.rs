@@ -290,8 +290,15 @@ fn finished_files(
     let build = &p.work.build;
     // (the game is the folder's own exe, its libraries beside it)
     let game_dir = p.out.clone();
-    let exe_name = build_core::game_layout::program_name(windows);
     let mut files = Vec::new();
+    if let Some(dll) = &built.uwp_module {
+        // (LONGSHOT_XBOX=1: the module and the image beside it, nothing else of a desktop build; the app's package has
+        // the renderer, the C++ runtime and the build tools)
+        files.push((dll.clone(), game_dir.join(build_compile::UWP_GAME_DLL)));
+        files.push((p.work.image.join("image.bin"), game_dir.join("image.bin")));
+        return Ok((files, game_dir.join(build_compile::UWP_GAME_DLL)));
+    }
+    let exe_name = build_core::game_layout::program_name(windows);
     let exe = built.game.clone().ok_or_else(|| Error::format("the compile", "no game linked"))?;
     files.push((exe, game_dir.join(exe_name)));
     // (RX_GAME_MODULE: the lifted game apart, beside the runtime, which looks for it there)

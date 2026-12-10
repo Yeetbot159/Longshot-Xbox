@@ -20,10 +20,13 @@
 #include <windows.h>
 #include <mmsystem.h>
 #include <mmreg.h>
+#include <psapi.h>
 #include <sddl.h>
+#include <setupapi.h>
 #include <shellapi.h>
 #include <stdlib.h>
 #include <string.h>
+#include <tlhelp32.h>
 
 #include "uwp_platform.h"
 
@@ -173,7 +176,9 @@ HWND WINAPI CreateWindowExW(DWORD ex, LPCWSTR cls, LPCWSTR name, DWORD style, in
     return no_window();
 }
 ATOM WINAPI RegisterClassA(CONST WNDCLASSA *wc) { (void)wc; return 1; }
+ATOM WINAPI RegisterClassW(CONST WNDCLASSW *wc) { (void)wc; return 1; }
 LRESULT WINAPI DefWindowProcA(HWND w, UINT m, WPARAM wp, LPARAM lp) { (void)w, (void)m, (void)wp, (void)lp; return 0; }
+LRESULT WINAPI DefWindowProcW(HWND w, UINT m, WPARAM wp, LPARAM lp) { (void)w, (void)m, (void)wp, (void)lp; return 0; }
 BOOL WINAPI DestroyWindow(HWND w) { (void)w; return FALSE; }
 BOOL WINAPI IsWindow(HWND w) { (void)w; return FALSE; }
 BOOL WINAPI IsIconic(HWND w) { (void)w; return FALSE; }
@@ -208,9 +213,15 @@ BOOL WINAPI PtInRect(CONST RECT *r, POINT p) { return r && p.x >= r->left && p.x
 BOOL WINAPI ValidateRect(HWND w, CONST RECT *r) { (void)w, (void)r; return TRUE; }
 
 BOOL WINAPI PeekMessageA(LPMSG m, HWND w, UINT lo, UINT hi, UINT remove) { (void)m, (void)w, (void)lo, (void)hi, (void)remove; return FALSE; }
+BOOL WINAPI PeekMessageW(LPMSG m, HWND w, UINT lo, UINT hi, UINT remove) { (void)m, (void)w, (void)lo, (void)hi, (void)remove; return FALSE; }
 BOOL WINAPI GetMessageA(LPMSG m, HWND w, UINT lo, UINT hi) { (void)m, (void)w, (void)lo, (void)hi; return FALSE; }
 BOOL WINAPI TranslateMessage(CONST MSG *m) { (void)m; return FALSE; }
 LRESULT WINAPI DispatchMessageA(CONST MSG *m) { (void)m; return 0; }
+LRESULT WINAPI DispatchMessageW(CONST MSG *m) { (void)m; return 0; }
+DWORD WINAPI MsgWaitForMultipleObjects(DWORD n, const HANDLE *h, BOOL all, DWORD ms, DWORD mask) {
+    (void)n, (void)h, (void)all, (void)ms, (void)mask;
+    return WAIT_OBJECT_0;   /* (nothing to wait for: the console's stop window has no message loop) */
+}
 BOOL WINAPI PostMessageA(HWND w, UINT m, WPARAM wp, LPARAM lp) { (void)w, (void)m, (void)wp, (void)lp; return FALSE; }
 DWORD WINAPI GetMessagePos(void) { return 0; }
 UINT_PTR WINAPI SetTimer(HWND w, UINT_PTR id, UINT ms, TIMERPROC fn) { (void)w, (void)id, (void)ms, (void)fn; return 0; }
@@ -310,6 +321,51 @@ DWORD WINAPI GetFileVersionInfoSizeW(LPCWSTR file, LPDWORD handle) {
     return 0;
 }
 
+/* ---- process, module and device enumeration: none in the app container ----
+   (psapi's K32EnumProcessModules, toolhelp's Module32* and setupapi's SetupDi*: host/hos_file_windows.c patches the
+   loaded modules, Rust's std names a backtrace's modules, and host/hos_sdl.c looks for SDL pads. There are no desktop
+   modules to patch or devices to find, so each finds nothing.) */
+
+BOOL WINAPI K32EnumProcessModules(HANDLE process, HMODULE *modules, DWORD cb, LPDWORD needed) {
+    (void)process, (void)modules, (void)cb;
+    if (needed) *needed = 0;
+    return FALSE;
+}
+BOOL WINAPI Module32FirstW(HANDLE snapshot, LPMODULEENTRY32W entry) {
+    (void)snapshot, (void)entry;
+    return FALSE;
+}
+BOOL WINAPI Module32NextW(HANDLE snapshot, LPMODULEENTRY32W entry) {
+    (void)snapshot, (void)entry;
+    return FALSE;
+}
+
+HDEVINFO WINAPI SetupDiCreateDeviceInfoList(const GUID *class_guid, HWND parent) {
+    (void)class_guid, (void)parent;
+    return (HDEVINFO)INVALID_HANDLE_VALUE;
+}
+BOOL WINAPI SetupDiOpenDeviceInterfaceW(HDEVINFO set, PCWSTR path, DWORD flags, PSP_DEVICE_INTERFACE_DATA data) {
+    (void)set, (void)path, (void)flags, (void)data;
+    return FALSE;
+}
+BOOL WINAPI SetupDiGetDeviceInterfaceDetailW(HDEVINFO set, PSP_DEVICE_INTERFACE_DATA data,
+                                             PSP_DEVICE_INTERFACE_DETAIL_DATA_W detail, DWORD size, PDWORD needed,
+                                             PSP_DEVINFO_DATA device) {
+    (void)set, (void)data, (void)detail, (void)size, (void)device;
+    if (needed) *needed = 0;
+    return FALSE;
+}
+BOOL WINAPI SetupDiGetDevicePropertyW(HDEVINFO set, PSP_DEVINFO_DATA device, const DEVPROPKEY *key, DEVPROPTYPE *type,
+                                      PBYTE buffer, DWORD size, PDWORD needed, DWORD flags) {
+    (void)set, (void)device, (void)key, (void)type, (void)buffer, (void)size, (void)flags;
+    if (needed) *needed = 0;
+    return FALSE;
+}
+BOOL WINAPI SetupDiDestroyDeviceInfoList(HDEVINFO set) {
+    (void)set;
+    return FALSE;
+}
+
 /* ---- sound: waveOut on the app's output ---- */
 
 typedef struct {
@@ -337,6 +393,19 @@ MMRESULT WINAPI waveOutGetDevCapsA(UINT_PTR dev, LPWAVEOUTCAPSA caps, UINT size)
     if (!waveOutGetNumDevs()) return MMSYSERR_NODRIVER;
     memset(caps, 0, sizeof *caps);
     strcpy(caps->szPname, "Xbox audio");
+    caps->wChannels = 8;
+    caps->dwFormats = WAVE_FORMAT_48S16;
+    caps->dwSupport = WAVECAPS_VOLUME | WAVECAPS_LRVOLUME;
+    return MMSYSERR_NOERROR;
+}
+
+MMRESULT WINAPI waveOutGetDevCapsW(UINT_PTR dev, LPWAVEOUTCAPSW caps, UINT size) {
+    (void)dev;
+    if (!caps || size < sizeof *caps) return MMSYSERR_INVALPARAM;
+    if (!waveOutGetNumDevs()) return MMSYSERR_NODRIVER;
+    memset(caps, 0, sizeof *caps);
+    static const WCHAR name[] = L"Xbox audio";
+    memcpy(caps->szPname, name, sizeof name);
     caps->wChannels = 8;
     caps->dwFormats = WAVE_FORMAT_48S16;
     caps->dwSupport = WAVECAPS_VOLUME | WAVECAPS_LRVOLUME;
@@ -472,18 +541,24 @@ DWORD WINAPI XInputSetState(DWORD dwUserIndex, UwpXInputVibration *pVibration) {
 #define UWP_WIN32(X)                                                                                                       \
     X(GetAsyncKeyState) X(GetKeyState) X(MessageBoxA) X(MessageBoxW) X(ShellExecuteA) X(ShellExecuteW) X(OpenClipboard)    \
     X(CloseClipboard) X(EmptyClipboard) X(GetClipboardData) X(SetClipboardData) X(EnumDisplaySettingsW)                     \
-    X(MonitorFromWindow) X(GetMonitorInfoA) X(CreateWindowExA) X(CreateWindowExW) X(RegisterClassA) X(DefWindowProcA)       \
+    X(MonitorFromWindow) X(GetMonitorInfoA) X(CreateWindowExA) X(CreateWindowExW) X(RegisterClassA) X(RegisterClassW)    \
+    X(DefWindowProcA) X(DefWindowProcW)                                                                                   \
     X(DestroyWindow) X(IsWindow) X(IsIconic) X(ShowWindow) X(SetWindowPos) X(GetWindowPlacement) X(SetWindowPlacement)      \
     X(GetWindowLongA) X(SetWindowLongA) X(GetWindowLongPtrA) X(GetClassNameA) X(GetWindowThreadProcessId)                   \
     X(GetDesktopWindow) X(GetForegroundWindow) X(AllowSetForegroundWindow) X(WindowFromPoint) X(GetClientRect)              \
     X(AdjustWindowRect) X(ClientToScreen) X(ScreenToClient) X(MapWindowPoints) X(PtInRect) X(ValidateRect) X(PeekMessageA)  \
-    X(GetMessageA) X(TranslateMessage) X(DispatchMessageA) X(PostMessageA) X(GetMessagePos) X(SetTimer) X(LoadCursorA)      \
+    X(PeekMessageW) X(MsgWaitForMultipleObjects)                                                                           \
+    X(GetMessageA) X(TranslateMessage) X(DispatchMessageA) X(DispatchMessageW) X(PostMessageA) X(GetMessagePos) X(SetTimer) X(LoadCursorA)      \
     X(LoadIconA) X(SetCursor) X(ShowCursor) X(ClipCursor) X(GetCursorPos) X(GetCapture) X(SetCapture) X(ReleaseCapture)     \
     X(TrackMouseEvent) X(RegisterRawInputDevices) X(GetRawInputData) X(SystemParametersInfoA) X(GetStockObject)             \
     X(GetActiveProcessorCount) X(GetActiveProcessorGroupCount) X(IsBadReadPtr)                                              \
+    X(K32EnumProcessModules) X(Module32FirstW) X(Module32NextW)                                                            \
+    X(SetupDiCreateDeviceInfoList) X(SetupDiOpenDeviceInterfaceW) X(SetupDiGetDeviceInterfaceDetailW)                       \
+    X(SetupDiGetDevicePropertyW) X(SetupDiDestroyDeviceInfoList)                                                            \
     X(ConvertStringSecurityDescriptorToSecurityDescriptorA) X(MiniDumpWriteDump) X(GetDC) X(ReleaseDC)                      \
     X(CreateCompatibleDC) X(DeleteDC) X(CreateDIBSection) X(SelectObject) X(DeleteObject) X(GetObjectA) X(StretchBlt)       \
-    X(SHGetFolderPathA) X(GetFileVersionInfoSizeW) X(waveOutGetNumDevs) X(waveOutGetDevCapsA) X(waveOutMessage)             \
+    X(SHGetFolderPathA) X(GetFileVersionInfoSizeW) X(waveOutGetNumDevs) X(waveOutGetDevCapsA) X(waveOutGetDevCapsW)       \
+    X(waveOutMessage)             \
     X(waveOutOpen) X(waveOutPrepareHeader) X(waveOutUnprepareHeader) X(waveOutWrite) X(waveOutReset) X(waveOutSetVolume)    \
     X(waveOutClose) X(XInputGetState) X(XInputSetState)
 

@@ -134,19 +134,22 @@ if ($NoTools) {
         if (-not (Test-Path $p)) { throw "no $dir in the checkout (the build compiles it: pass -NoTools to leave it out)" }
         Copy-Item -Recurse $p (Join-Path $tools $dir)
     }
+    # (the ROMFS optimiser's scripts, run by the Optimise ROMFS row with the bundled Python, which has zstandard)
+    $romfs_opt = Join-Path $RepoRoot 'scripts\romfs-optimise'
+    if (Test-Path $romfs_opt) { Copy-Item -Recurse $romfs_opt (Join-Path $tools 'romfs-optimise') }
     $lift = Join-Path $tools 'third_party\a64-kit\lift\a64_lift.py'
     $lift_fix = Join-Path $RepoRoot 'xbox-lift-fix\a64_lift.py'
     if ((Test-Path $lift) -and (Test-Path $lift_fix)) {
         Copy-Item $lift_fix $lift -Force
         Write-Host 'applied xbox-lift-fix/a64_lift.py over the package''s a64 lift'
     }
-    # 4. The Rust builder, when one is given (the direction the on-console build goes: it replaces the Python builder)
+    # 4. The Rust builder, when one is given (the Build row runs it; without it the Build row can only measure)
     if ($Builder) {
         if (-not (Test-Path $Builder)) { throw "no builder at $Builder" }
         Copy-Item $Builder (Join-Path $tools 'longshot-builder.exe')
         Write-Host 'bundled longshot-builder.exe'
-    } elseif (-not (Test-Path (Join-Path $tools 'nx2\make_game.py'))) {
-        Write-Warning 'this package has no on-console builder script (nx2/make_game.py is not in this tree, and no -Builder was given): its Build row can only measure this console'
+    } else {
+        Write-Warning 'no -Builder given: this package has no longshot-builder.exe, so its Build row can only measure this console'
     }
     Write-Host 'Tool bundling completed.'
 }

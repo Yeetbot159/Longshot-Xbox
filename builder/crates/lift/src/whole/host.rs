@@ -22,8 +22,10 @@ fn ident(s: &str) -> &str {
 }
 
 impl Host {
-    /// The host's sources in `host` (and the game's, in `game` beside it), read.
-    pub fn read(host: &Path) -> Result<Host> {
+    /// The host's sources in `host` (and the game's, in `game` beside it), read. `xbox` (LONGSHOT_XBOX=1) leaves out the
+    /// movie decoders, which the Xbox module does not build (FFmpeg and Media Foundation are desktop libraries): their
+    /// symbols then become the lift's import stubs, which log and return 0.
+    pub fn read(host: &Path, xbox: bool) -> Result<Host> {
         let mut out = Host::default();
         let game = host.parent().map(|p| p.join("game"));
         for dir in std::iter::once(host.to_path_buf()).chain(game) {
@@ -34,6 +36,10 @@ impl Host {
                 .at(&dir)?
                 .filter_map(|e| e.ok().map(|e| e.path()))
                 .filter(|p| p.extension().is_some_and(|x| x == "c"))
+                .filter(|p| {
+                    !xbox
+                        || p.file_name().and_then(|f| f.to_str()).is_none_or(|f| !matches!(f, "mf_av1.c"))
+                })
                 .collect();
             files.sort();
             for path in files {

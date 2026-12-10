@@ -278,6 +278,118 @@ void scan_drives(const std::string& wanted_romfs, const std::string& wanted_exef
     save_settings();   // (persist the first scan's selection, so the folders show up on relaunch too)
 }
 
+// A JSON Lines value from the builder (`--output json`): the string after `"<key>":"`. Empty when it is not there.
+static std::string json_str(const std::string& line, const char* key) {
+    std::string want = std::string("\"") + key + "\":\"";
+    size_t at = line.find(want);
+    if (at == std::string::npos) return {};
+    at += want.size();
+    size_t end = line.find('"', at);
+    if (end == std::string::npos) return {};
+    return line.substr(at, end - at);
+}
+
+void run_romfs_optimise() {
+    fs::path romfs_folder;
+    lx::Mode mode;
+    lx::Model model;
+    {
+        std::lock_guard lk(S.m);
+        if (S.busy || g_playing) return;
+        if (S.romfs < 0 || S.romfs >= int(S.romfs_folders.size())) {
+            S.note("Select a ROMFS folder before optimising.");
+            return;
+        }
+        romfs_folder = S.romfs_folders[S.romfs].folder;
+        mode = S.mode, model = S.model;
+        S.busy = true;
+    }
+    auto finish = [] {
+        std::lock_guard lk(S.m);
+        S.busy = false;
+    };
+    const lx::Profile& p = lx::profile_for(mode, model);
+
+    std::wstring pkg_dir = winrt::Windows::ApplicationModel::Package::Current().InstalledLocation().Path().c_str();
+    fs::path tools_pkg = fs::path(pkg_dir) / "tools";
+    fs::path drive = drive_of(romfs_folder);
+    fs::path drive_tools = drive / "Longshot" / "tools";
+
+    fs::path py_exe, script;
+    std::error_code ec;
+    if (fs::exists(tools_pkg / "python" / "python.exe", ec) &&
+        fs::exists(tools_pkg / "romfs-optimise" / "bntx_mipdrop_batch.py", ec)) {
+        py_exe = tools_pkg / "python" / "python.exe";
+        script = tools_pkg / "romfs-optimise" / "bntx_mipdrop_batch.py";
+    } else if (!drive_tools.empty() && fs::exists(drive_tools / "python" / "python.exe", ec) &&
+               fs::exists(drive_tools / "romfs-optimise" / "bntx_mipdrop_batch.py", ec)) {
+        py_exe = drive_tools / "python" / "python.exe";
+        script = drive_tools / "romfs-optimise" / "bntx_mipdrop_batch.py";
+    }
+    if (py_exe.empty() || !fs::exists(py_exe, ec) || script.empty() || !fs::exists(script, ec)) {
+        S.note("The ROMFS optimiser (Python and scripts/romfs-optimise) is not in the app or USB drive.");
+        return finish();
+    }
+
+    fs::path out = lx::game_out(drive) / "romfs-optimised";
+    S.note("Dropping the top mip of every texture in the selected ROMFS (about a third smaller VRAM each pass)...");
+
+    // (the dictionaries come from the player's own romfs, Pack\ZsDic.pack.zs)
+    SetEnvironmentVariableW(L"ROMFS_ROOT", romfs_folder.c_str());
+
+    std::wstring cmd = L"\"" + py_exe.wstring() + L"\" -I \"" + script.wstring() + L"\" \"" + romfs_folder.wstring() +
+                       L"\" \"" + out.wstring() + L"\" --jobs " + std::to_wstring(p.compile_jobs);
+
+    HANDLE r_pipe, w_pipe;
+    SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
+    if (!CreatePipe(&r_pipe, &w_pipe, &sa, 0)) {
+        S.note("Could not create pipe for the optimiser's output.");
+        return finish();
+    }
+    SetHandleInformation(r_pipe, HANDLE_FLAG_INHERIT, 0);
+    STARTUPINFOW si{sizeof si};
+    si.dwFlags |= STARTF_USESTDHANDLES;
+    si.hStdOutput = w_pipe;
+    si.hStdError = w_pipe;
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(py_exe.c_str(), cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        S.note("CreateProcessW failed (" + std::to_string(GetLastError()) + ").");
+        CloseHandle(r_pipe);
+        CloseHandle(w_pipe);
+        return finish();
+    }
+    CloseHandle(w_pipe);
+
+    std::string line_buf;
+    char buf[256];
+    DWORD read_bytes = 0;
+    while (ReadFile(r_pipe, buf, sizeof buf, &read_bytes, nullptr) && read_bytes > 0) {
+        for (DWORD i = 0; i < read_bytes; ++i) {
+            if (buf[i] == '\n') {
+                if (!line_buf.empty()) {
+                    S.note(line_buf);
+                    line_buf.clear();
+                }
+            } else if (buf[i] != '\r') {
+                line_buf.push_back(buf[i]);
+            }
+        }
+    }
+    CloseHandle(r_pipe);
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD exit_code = 0;
+    GetExitCodeProcess(pi.hProcess, &exit_code);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+
+    if (exit_code == 0) {
+        S.note("Optimised romfs written to " + narrow(out.wstring()) + ": point the ROMFS row at it and build.");
+    } else {
+        S.note("The optimiser finished with exit code " + std::to_string(exit_code) + ".");
+    }
+    finish();
+}
+
 void run_or_measure_build() {
     lx::Mode mode;
     lx::Model model;
@@ -296,28 +408,25 @@ void run_or_measure_build() {
     };
     const lx::Profile& p = lx::profile_for(mode, model);
 
-    // Look for the packaged builder tools, then the optional copy on the ROMFS drive.
+    // Look for the packaged builder, then the optional copy on the ROMFS drive.
     std::wstring pkg_dir = winrt::Windows::ApplicationModel::Package::Current().InstalledLocation().Path().c_str();
     fs::path tools_pkg = fs::path(pkg_dir) / "tools";
     fs::path drive = romfs_folder.empty() ? fs::path() : drive_of(romfs_folder);
     fs::path drive_tools = drive.empty() ? fs::path() : (drive / "Longshot" / "tools");
 
-    fs::path py_exe, mingw_dir, script;
+    fs::path builder, mingw_dir;
     std::error_code ec;
 
-    // 1. Check tools in package
-    if (fs::exists(tools_pkg / "python" / "python.exe", ec) && fs::exists(tools_pkg / "llvm-mingw", ec)) {
-        py_exe = tools_pkg / "python" / "python.exe";
+    // 1. Check the packaged builder, then the optional copy on the ROMFS drive.
+    if (fs::exists(tools_pkg / "longshot-builder.exe", ec) && fs::exists(tools_pkg / "llvm-mingw", ec)) {
+        builder = tools_pkg / "longshot-builder.exe";
         mingw_dir = tools_pkg / "llvm-mingw";
-        script = tools_pkg / "nx2" / "make_game.py";
-    }
-    // 2. Check tools on USB drive
-    else if (!drive_tools.empty() && fs::exists(drive_tools / "python" / "python.exe", ec) && fs::exists(drive_tools / "llvm-mingw", ec)) {
-        py_exe = drive_tools / "python" / "python.exe";
+    } else if (!drive_tools.empty() && fs::exists(drive_tools / "longshot-builder.exe", ec) &&
+               fs::exists(drive_tools / "llvm-mingw", ec)) {
+        builder = drive_tools / "longshot-builder.exe";
         mingw_dir = drive_tools / "llvm-mingw";
-        script = drive_tools / "nx2" / "make_game.py";
     }
-    if (!romfs_folder.empty() && !exefs_folder.empty() && !py_exe.empty() && fs::exists(py_exe, ec) && fs::exists(script, ec)) {
+    if (!romfs_folder.empty() && !exefs_folder.empty() && !builder.empty() && fs::exists(builder, ec)) {
         S.note(std::string("Building from selected ROMFS and ExeFS on console in ") + p.name + " mode (" +
                std::to_string(p.compile_jobs) + " job(s))...");
         fs::path out = lx::game_out(drive);
@@ -326,14 +435,15 @@ void run_or_measure_build() {
         SetEnvironmentVariableW(L"LONGSHOT_XBOX", L"1");
         SetEnvironmentVariableW(L"LONGSHOT_MINGW", mingw_dir.c_str());
         // The Series S probe measured a 5,120 MB app limit and a 4,864 MB commit ceiling. Compile one
-        // translation unit at a time and leave headroom for Python, the app, and the linker.
+        // translation unit at a time and leave headroom for the linker.
         SetEnvironmentVariableW(L"LONGSHOT_MEM_LIMIT_GB", L"3.0");
         SetEnvironmentVariableW(L"LONGSHOT_MEM_RESERVE_GB", L"1.5");
 
-        std::wstring cmd = L"\"" + py_exe.wstring() + L"\" -I -u \"" + script.wstring() +
-                           L"\" --romfs \"" + romfs_folder.wstring() + L"\" --exefs \"" + exefs_folder.wstring() +
+        // (the Rust builder: ROMFS and ExeFS given apart, events as JSON Lines on stdout)
+        std::wstring cmd = L"\"" + builder.wstring() + L"\" dev build" +
+                           L" --romfs \"" + romfs_folder.wstring() + L"\" --exefs \"" + exefs_folder.wstring() +
                            L"\" --out \"" + out.wstring() + L"\" --work \"" + work.wstring() +
-                           L"\" --jobs " + std::to_wstring(p.compile_jobs) + L" --no-prepare-shaders";
+                           L"\" --no-prepare-shaders --jobs " + std::to_wstring(p.compile_jobs) + L" --output json";
 
         HANDLE r_pipe, w_pipe;
         SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
@@ -349,10 +459,7 @@ void run_or_measure_build() {
         si.hStdError = w_pipe;
         PROCESS_INFORMATION pi{};
 
-        fs::path cur_dir = script.parent_path().parent_path();
-        const wchar_t* cur_dir_ptr = (!cur_dir.empty() && fs::exists(cur_dir, ec)) ? cur_dir.c_str() : nullptr;
-
-        if (!CreateProcessW(py_exe.c_str(), cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, cur_dir_ptr, &si, &pi)) {
+        if (!CreateProcessW(builder.c_str(), cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
             DWORD err = GetLastError();
             S.note("CreateProcessW failed (" + std::to_string(err) + ").");
             CloseHandle(r_pipe);
@@ -366,17 +473,23 @@ void run_or_measure_build() {
         DWORD read_bytes = 0;
         while (ReadFile(r_pipe, buf, sizeof buf, &read_bytes, nullptr) && read_bytes > 0) {
             for (DWORD i = 0; i < read_bytes; ++i) {
-                if (buf[i] == '\n' || buf[i] == '\r') {
+                if (buf[i] == '\n') {
                     if (!line_buf.empty()) {
-                        if (line_buf.rfind("@@stage", 0) == 0 || line_buf.rfind("@@plan", 0) == 0 ||
-                            line_buf.rfind("@@error", 0) == 0 || line_buf.rfind("@@done", 0) == 0) {
-                            S.note(line_buf);
-                        } else if (line_buf.rfind("@@file", 0) == 0) {
-                            S.note("  " + line_buf.substr(7));
+                        const std::string type = json_str(line_buf, "type");
+                        if (type == "stage") {
+                            const std::string text = json_str(line_buf, "text");
+                            const std::string stage = json_str(line_buf, "stage");
+                            S.note(text.empty() ? stage : text);
+                        } else if (type == "log") {
+                            S.note(json_str(line_buf, "text"));
+                        } else if (type == "error") {
+                            S.note("Error: " + json_str(line_buf, "text"));
+                        } else if (type == "done") {
+                            S.note("Build complete! YeetShot's game module is ready. Press A on Play to start.");
                         }
                         line_buf.clear();
                     }
-                } else {
+                } else if (buf[i] != '\r') {
                     line_buf.push_back(buf[i]);
                 }
             }
@@ -388,9 +501,7 @@ void run_or_measure_build() {
         CloseHandle(pi.hProcess);
         CloseHandle(pi.hThread);
 
-        if (exit_code == 0) {
-            S.note("Build complete! YeetShot's game module is ready. Press A on Play to start.");
-        } else {
+        if (exit_code != 0) {
             S.note("Build finished with exit code " + std::to_string(exit_code) + ".");
         }
         return finish();
@@ -406,12 +517,10 @@ void run_or_measure_build() {
     S.note(line);
     if (romfs_folder.empty() || exefs_folder.empty()) {
         S.note("Select both a ROMFS folder and an ExeFS folder before building.");
-    } else if (!py_exe.empty() && fs::exists(py_exe, ec)) {
-        S.note("The package's tools are here, but its on-console builder is not: this tree's builder is the Rust "
-               "longshot-builder, and its Xbox module build is not in the launcher yet. Build the game module on a PC "
-               "for now.");
+    } else if (!builder.empty() && fs::exists(builder, ec)) {
+        S.note("The package's tools are here, but its on-console builder is not: build the game module on a PC for now.");
     } else {
-        S.note("Build tools (Python and llvm-mingw) were not found in the app or USB drive.");
+        S.note("Build tools (longshot-builder.exe and llvm-mingw) were not found in the app or USB drive.");
     }
     finish();
 }
@@ -563,7 +672,7 @@ void play() {
 
 // ---- the window ----
 
-enum Row { kConsole, kMode, kRenderer, kRomfs, kExefs, kBuild, kPlay, kRows };
+enum Row { kConsole, kMode, kRenderer, kRomfs, kExefs, kOptimise, kBuild, kPlay, kRows };
 
 struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
     IFrameworkView CreateView() { return *this; }
@@ -689,6 +798,7 @@ private:
             }
             std::thread([wanted_romfs, wanted_exefs] { winrt::init_apartment(); scan_drives(wanted_romfs, wanted_exefs); }).detach();
         }
+        if (row_ == kOptimise) std::thread(run_romfs_optimise).detach();
         if (row_ == kBuild) std::thread(run_or_measure_build).detach();
         if (row_ == kPlay) std::thread(play).detach();
     }
@@ -712,6 +822,7 @@ private:
                 {"Renderer", "<  " + std::string(lx::modules::renderer_display_name(S.renderer)) + "  >"},
                 {"ROMFS folder", folder_text(S.romfs_folders, S.romfs, true)},
                 {"ExeFS folder", folder_text(S.exefs_folders, S.exefs, false)},
+                {"Optimise ROMFS", S.busy ? "Optimising textures..." : "Drop every texture's top mip"},
                 {"Build", S.busy ? "Building on console..." : "Compile on this console"},
                 {"Play", g_playing ? "Game running" : "Start the built game"}};
     }
@@ -746,6 +857,10 @@ private:
             return {"ROMFS folder", folder(S.romfs_folders, S.romfs) + "  Left and right choose another; A rescans."};
         case kExefs:
             return {"ExeFS folder", folder(S.exefs_folders, S.exefs) + "  It needs a main file, and may be on another drive."};
+        case kOptimise:
+            return {"Optimise ROMFS", "Drops the largest mip of every texture in the selected ROMFS (about 70% smaller "
+                                     "each pass), then writes the result to Longshot\\game\\romfs-optimised. Point the "
+                                     "ROMFS row at it before building."};
         case kBuild:
             return {"Build on console", "Reads the selected folders and keeps the output on the ROMFS drive in "
                                             "Longshot\\game. It can take hours."};

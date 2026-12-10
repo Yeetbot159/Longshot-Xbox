@@ -146,6 +146,10 @@ struct Args {
     dev: bool,
     folder: Option<PathBuf>,
     game: Option<PathBuf>,
+    /// `--romfs` and `--exefs` (dev build): a dump's two folders given apart, instead of `--game`'s one folder that
+    /// holds both (the Xbox launcher's: ROMFS and ExeFS chosen independently, possibly on different drives).
+    romfs: Option<PathBuf>,
+    exefs: Option<PathBuf>,
     out: Option<PathBuf>,
     work: Option<PathBuf>,
     store: Option<PathBuf>,
@@ -241,6 +245,8 @@ fn parse(args: &[String], dev: bool) -> std::result::Result<Args, Usage> {
             {
                 a.game = Some(value()?.into())
             }
+            "--romfs" if dev && (building || matches!(cmd, "image" | "index")) => a.romfs = Some(value()?.into()),
+            "--exefs" if dev && (building || matches!(cmd, "image" | "index")) => a.exefs = Some(value()?.into()),
             "--out"
                 if (dev && matches!(cmd, "build" | "image" | "index" | "share"))
                     || matches!(cmd, "extract-romfs" | "verify" | "from-source") =>
@@ -364,7 +370,16 @@ fn parse(args: &[String], dev: bool) -> std::result::Result<Args, Usage> {
         |what: &Option<PathBuf>, name: &str| what.is_none().then(|| Usage(format!("{} needs {name}", a.command)));
     let missing = if dev {
         match cmd {
-            "build" => need(&a.game, "--game").or_else(|| need(&a.out, "--out")),
+            "build" => {
+                let game = if a.romfs.is_none() && a.exefs.is_none() {
+                    need(&a.game, "--game")
+                } else if a.romfs.is_some() && a.exefs.is_some() {
+                    None // (both given: no --game)
+                } else {
+                    Some(Usage("dev build: --romfs and --exefs go together".into()))
+                };
+                game.or_else(|| need(&a.out, "--out"))
+            }
             "share" | "prepare" => need(&a.folder, "a game folder"),
             "runtime" => need(&a.folder, "a folder (<dir>)").or_else(|| runtime_missing(&a)),
             "image" => need(&a.game, "--game").or_else(|| need(&a.work, "--work")),
@@ -511,7 +526,11 @@ fn format(a: &Args) -> Format {
 /// `dev build`'s options (and `dev runtime --game`'s: into its `<dir>`, with its base): a game folder for no profile,
 /// everything on its command line.
 fn dev_build_options(a: &Args) -> Result<BuildOptions> {
-    let game = GameSource::from_path(a.game.as_deref().unwrap_or(Path::new("")))?;
+    // (the Xbox launcher's dump: ROMFS and ExeFS folders given apart, possibly on different drives)
+    let game = match (&a.romfs, &a.exefs) {
+        (Some(romfs), Some(exefs)) => GameSource::Folder { romfs: romfs.clone(), exefs: exefs.clone() },
+        _ => GameSource::from_path(a.game.as_deref().unwrap_or(Path::new("")))?,
+    };
     let mut o = BuildOptions::new(game, a.out.clone().or_else(|| a.folder.clone()).unwrap_or_default());
     if a.command == "runtime" {
         o.runtime = Some(build_driver::dev_runtime::Runtime { base: a.base.as_deref().map(layout::game_folder) });

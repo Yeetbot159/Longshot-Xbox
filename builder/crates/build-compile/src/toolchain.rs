@@ -338,6 +338,11 @@ impl Toolchain {
         self.third_party_cpu.iter().any(|f| f == "-march=x86-64-v3")
     }
 
+    /// `llvm-dlltool`, which turns a `.def` into an import library (the Xbox module's `longshot_game.lib`).
+    pub fn dlltool(&self) -> Option<PathBuf> {
+        self.mingw.as_ref().map(|m| m.join("bin").join(format!("llvm-dlltool{}", if cfg!(windows) { ".exe" } else { "" })))
+    }
+
     /// A link.exe-style option (`/map:x`): as it is for the MSVC target, through lld's MinGW driver for llvm-mingw.
     pub fn link_opt(&self, opt: &str) -> String {
         if self.mingw.is_some() { format!("-Wl,-Xlink={opt}") } else { format!("-Wl,{opt}") }
