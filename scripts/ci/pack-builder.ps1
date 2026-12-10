@@ -12,6 +12,18 @@ if (-not $mingw) { throw 'LONGSHOT_MINGW is not set' }
 $env:PATH = "$mingw\bin;$env:PATH"
 $triple = 'x86_64-pc-windows-gnullvm'
 
+# (the C and C++ runtimes static, as scripts/longshot_builder.py builds the release: a player's PC has no
+# libc++.dll or libunwind.dll to open. The encoded form keeps each flag whole. --allow-multiple-definition: the
+# shaderc build also names the C++ stdlib, and the static one is taken.)
+$env:CARGO_ENCODED_RUSTFLAGS = @(
+    '-C', 'target-feature=+crt-static',
+    '-C', 'link-arg=-Wl,--no-insert-timestamp',
+    '-C', 'link-arg=-Wl,--allow-multiple-definition',
+    '-C', 'link-arg=-l:libc++.a',
+    '-C', 'link-arg=-l:libc++abi.a'
+) -join ([char]0x1f)
+$env:CXXSTDLIB_x86_64_pc_windows_gnullvm = ''
+
 rustup target add $triple
 if ($LASTEXITCODE) { throw "rustup target add failed ($LASTEXITCODE)" }
 
