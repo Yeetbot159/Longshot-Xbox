@@ -163,8 +163,9 @@ jobs:
           [System.IO.File]::WriteAllText($key, ($env:RELEASE_SIGNING_KEY.TrimEnd() + "`n"), [System.Text.UTF8Encoding]::new($false))
           & $openssl dgst -sha256 -sign $key -out "$env:RUNNER_TEMP\sums.sig.der" $sums
           if ($LASTEXITCODE) { throw "signing failed ($LASTEXITCODE)" }
-          & $openssl base64 -in "$env:RUNNER_TEMP\sums.sig.der" -out 'xbox\out\SHA256SUMS.sig' -A
-          if ($LASTEXITCODE) { throw "base64 failed ($LASTEXITCODE)" }
+          # (base64-DER, no line breaks, no BOM: [Convert] is more reliable than openssl base64 on the runner)
+          $der = [System.IO.File]::ReadAllBytes("$env:RUNNER_TEMP\sums.sig.der")
+          [System.IO.File]::WriteAllText('xbox\out\SHA256SUMS.sig', [Convert]::ToBase64String($der), [System.Text.UTF8Encoding]::new($false))
           # (check the signature with the key's own public half before it is uploaded)
           & $openssl ec -in $key -pubout -out "$env:RUNNER_TEMP\pub.pem" 2>$null
           $v = & $openssl dgst -sha256 -verify "$env:RUNNER_TEMP\pub.pem" -signature "$env:RUNNER_TEMP\sums.sig.der" $sums 2>&1
