@@ -79,15 +79,27 @@ def main():
             break
     print('%d .bntx.zs to mip-drop (%d workers)' % (len(work), jobs), flush=True)
     done = skipped = 0
-    from multiprocessing import Pool
-    with Pool(jobs, initializer=_init_worker, initargs=(dict_root, 6)) as pool:
-        for status in pool.imap_unordered(_process_one, work, chunksize=16):
+    if jobs <= 1:
+        # (one at a time: a UWP app's sandbox refuses a multiprocessing pool's pipes, WinError 5)
+        _init_worker(dict_root, 6)
+        pool = None
+        statuses = [_process_one(job) for job in work]
+    else:
+        from multiprocessing import Pool
+        pool = Pool(jobs, initializer=_init_worker, initargs=(dict_root, 6))
+        statuses = pool.imap_unordered(_process_one, work, chunksize=16)
+    try:
+        for status in statuses:
             if status == 'ok':
                 done += 1
             else:
                 skipped += 1
             if (done + skipped) % 500 == 0:
                 print('  %d mip-dropped, %d skipped' % (done, skipped), flush=True)
+    finally:
+        if pool is not None:
+            pool.close()
+            pool.join()
     print('done: %d mip-dropped, %d skipped' % (done, skipped), flush=True)
 
 

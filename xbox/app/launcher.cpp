@@ -291,8 +291,6 @@ static std::string json_str(const std::string& line, const char* key) {
 
 void run_romfs_optimise() {
     fs::path romfs_folder;
-    lx::Mode mode;
-    lx::Model model;
     {
         std::lock_guard lk(S.m);
         if (S.busy || g_playing) return;
@@ -301,14 +299,12 @@ void run_romfs_optimise() {
             return;
         }
         romfs_folder = S.romfs_folders[S.romfs].folder;
-        mode = S.mode, model = S.model;
         S.busy = true;
     }
     auto finish = [] {
         std::lock_guard lk(S.m);
         S.busy = false;
     };
-    const lx::Profile& p = lx::profile_for(mode, model);
 
     std::wstring pkg_dir = winrt::Windows::ApplicationModel::Package::Current().InstalledLocation().Path().c_str();
     fs::path tools_pkg = fs::path(pkg_dir) / "tools";
@@ -349,7 +345,7 @@ void run_romfs_optimise() {
     SetEnvironmentVariableW(L"ROMFS_ROOT", romfs_folder.c_str());
 
     std::wstring cmd = L"\"" + py_exe.wstring() + L"\" -I \"" + script.wstring() + L"\" \"" + romfs_folder.wstring() +
-                       L"\" \"" + out.wstring() + L"\" --jobs " + std::to_wstring(p.compile_jobs);
+                       L"\" \"" + out.wstring() + L"\" --jobs 1";
 
     HANDLE r_pipe, w_pipe;
     SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
