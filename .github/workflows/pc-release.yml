@@ -33,6 +33,23 @@ jobs:
           if (-not (Test-Path "$tools\llvm-mingw\bin\clang++.exe")) { throw "no clang++.exe" }
           "TOOLS=$tools" | Out-File -FilePath $env:GITHUB_ENV -Append
 
+      # (the game's Rust reads gen/shaders/, whose files gen-shaders makes with tools.lock's glslang: nothing compiled
+      # is checked in)
+      - name: Generate the shaders the game reads (gen-shaders, tools.lock's glslang)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $glslang = "$env:RUNNER_TEMP\glslang"
+          $zip = "$env:RUNNER_TEMP\glslang.zip"
+          Invoke-WebRequest 'https://github.com/KhronosGroup/glslang/releases/download/16.6.0/glslang-16.6.0-windows-x86_64-release.zip' -OutFile $zip
+          $sha = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          if ($sha -ne '82bf434e69b9bb4829de7e2b4bc2c5e7a7861e53d66cf75e5cc70f5f694a8d9b') { throw "glslang.zip: sha256 $sha is not tools.lock's" }
+          Expand-Archive $zip -DestinationPath $glslang -Force
+          $env:LONGSHOT_GLSLANG = (Get-ChildItem $glslang -Recurse -Filter glslang.exe | Select-Object -First 1).FullName
+          if (-not $env:LONGSHOT_GLSLANG) { throw "no glslang.exe in $glslang" }
+          cargo run -q --locked -p gen-shaders -- all --pinned
+          if ($LASTEXITCODE) { throw "gen-shaders failed ($LASTEXITCODE)" }
+
       # (the release builder carries the tree's sources and the game's Rust, so a player builds with no checkout and
       # no cargo)
       - name: Build the PC builder (longshot-builder.exe, carrying the tree)
