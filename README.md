@@ -19,7 +19,7 @@
   <a href="#what-this-fork-adds">What this fork adds</a> |
   <a href="#install">Install</a> |
   <a href="#features">Features</a> |
-  <a href="#status">Status and known limits</a> |
+  <a href="#status-and-known-limits">Status and known limits</a> |
   <a href="#license">License + Credits</a>
 </p>
 
