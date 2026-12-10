@@ -1,0 +1,94 @@
+name: PC Release
+
+on:
+  push:
+    tags: ["pc-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # (llvm-mingw only: the builder's C crates compile with its clang; the CPM headers are not needed)
+      - name: Fetch llvm-mingw
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tools = "$env:RUNNER_TEMP\tools"
+          New-Item -ItemType Directory -Force $tools | Out-Null
+          $mingw = "https://git-cdn.magicbean.dev/api/packages/MagicBeanDev/generic/llvm-mingw-windows-x64/20261104-x64-2/3921fc3af9963c1f3d8bbf149972bc43b33bed498f1d75d2ad1a8c3c548d3aab-llvm-mingw.tar.zst"
+          Invoke-WebRequest $mingw -OutFile "$tools\llvm-mingw.tar.zst"
+          pip install zstandard
+          $env:LONGSHOT_TOOLS = $tools
+          python -c "import os,zstandard; d=os.environ['LONGSHOT_TOOLS']; zstandard.ZstdDecompressor().copy_stream(open(os.path.join(d,'llvm-mingw.tar.zst'),'rb'),open(os.path.join(d,'llvm-mingw.tar'),'wb'))"
+          if ($LASTEXITCODE) { throw "decompressing llvm-mingw failed ($LASTEXITCODE)" }
+          New-Item -ItemType Directory -Force "$tools\llvm-mingw" | Out-Null
+          tar -xf "$tools\llvm-mingw.tar" -C "$tools\llvm-mingw"
+          if ($LASTEXITCODE) { throw "llvm-mingw did not unpack ($LASTEXITCODE)" }
+          if (-not (Test-Path "$tools\llvm-mingw\bin\clang++.exe")) { throw "no clang++.exe" }
+          "TOOLS=$tools" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      # (the release builder carries the tree's sources: host/, game/, longshot-rs)
+      - name: Build the PC builder (longshot-builder.exe)
+        shell: pwsh
+        run: |
+          rustup target add x86_64-pc-windows-gnullvm
+          cargo build -p longshot-builder --release --target x86_64-pc-windows-gnullvm
+          if ($LASTEXITCODE) { throw "longshot-builder did not build ($LASTEXITCODE)" }
+        env:
+          LONGSHOT_MINGW: ${{ env.TOOLS }}\llvm-mingw
+
+      - name: Assemble the release
+        shell: pwsh
+        run: |
+          $out = 'pc-release'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Copy-Item 'target\x86_64-pc-windows-gnullvm\release\longshot-builder.exe' $out
+          Copy-Item 'scripts\pc\Play.bat' $out
+          Copy-Item 'docs\install-pc.md' $out
+
+      # (the launcher authorizes a file only through these: SHA256SUMS, one `sha256  name` line per file, and
+      # SHA256SUMS.sig, the base64 DER P-256 signature over SHA256SUMS's exact bytes, made with the sealed key)
+      - name: Write and sign SHA256SUMS
+        shell: pwsh
+        run: |
+          $openssl = 'C:\Program Files\Git\usr\bin\openssl.exe'
+          if (-not (Test-Path $openssl)) { $openssl = 'openssl' }
+          $out = 'pc-release'
+          $files = @('longshot-builder.exe', 'Play.bat', 'install-pc.md')
+          $sums = "$out\SHA256SUMS"
+          $lines = foreach ($f in $files) {
+            $hash = (Get-FileHash "$out\$f" -Algorithm SHA256).Hash.ToLower()
+            "$hash  $f"
+          }
+          [System.IO.File]::WriteAllText($sums, ($lines -join "`n"), [System.Text.UTF8Encoding]::new($false))
+          $key = Join-Path $env:RUNNER_TEMP 'release.pem'
+          [System.IO.File]::WriteAllText($key, ($env:RELEASE_SIGNING_KEY.TrimEnd() + "`n"), [System.Text.UTF8Encoding]::new($false))
+          & $openssl dgst -sha256 -sign $key -out "$env:RUNNER_TEMP\sums.sig.der" $sums
+          if ($LASTEXITCODE) { throw "signing failed ($LASTEXITCODE)" }
+          & $openssl base64 -in "$env:RUNNER_TEMP\sums.sig.der" -out "$out\SHA256SUMS.sig" -A
+          if ($LASTEXITCODE) { throw "base64 failed ($LASTEXITCODE)" }
+          # (check the signature with the key's own public half before it is uploaded)
+          & $openssl ec -in $key -pubout -out "$env:RUNNER_TEMP\pub.pem" 2>$null
+          $v = & $openssl dgst -sha256 -verify "$env:RUNNER_TEMP\pub.pem" -signature "$env:RUNNER_TEMP\sums.sig.der" $sums 2>&1
+          if ($v -notmatch 'Verified OK') { throw "the signature did not verify: $v" }
+          Write-Host "signed $sums ($($files.Count) files)"
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+
+      - name: Create the release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          body_path: docs/install-pc.md
+          files: |
+            pc-release/longshot-builder.exe
+            pc-release/Play.bat
+            pc-release/install-pc.md
+            pc-release/SHA256SUMS
+            pc-release/SHA256SUMS.sig
