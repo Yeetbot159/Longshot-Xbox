@@ -139,6 +139,35 @@ jobs:
         shell: pwsh
         run: powershell -ExecutionPolicy Bypass -File xbox\app\test\package.ps1 -Msix xbox\out\Longshot.msix -D3D12
 
+      # (the launcher authorizes a file only through these: SHA256SUMS, one `sha256  name` line per file, and
+      # SHA256SUMS.sig, the base64 DER P-256 signature over SHA256SUMS's exact bytes, made with the sealed key)
+      - name: Write and sign SHA256SUMS
+        shell: pwsh
+        run: |
+          $openssl = 'C:\Program Files\Git\usr\bin\openssl.exe'
+          if (-not (Test-Path $openssl)) { $openssl = 'openssl' }
+          $files = @('xbox\out\Longshot.msix', 'xbox\out\LongshotXbox.cer')
+          $sums = 'xbox\out\SHA256SUMS'
+          $lines = foreach ($f in $files) {
+            $hash = (Get-FileHash $f -Algorithm SHA256).Hash.ToLower()
+            "$hash  $(Split-Path $f -Leaf)"
+          }
+          # (the signed bytes are exactly the uploaded file's: no BOM, no trailing newline)
+          [System.IO.File]::WriteAllText($sums, ($lines -join "`n"), [System.Text.UTF8Encoding]::new($false))
+          $key = Join-Path $env:RUNNER_TEMP 'release.pem'
+          [System.IO.File]::WriteAllText($key, ($env:RELEASE_SIGNING_KEY.TrimEnd() + "`n"), [System.Text.UTF8Encoding]::new($false))
+          & $openssl dgst -sha256 -sign $key -out "$env:RUNNER_TEMP\sums.sig.der" $sums
+          if ($LASTEXITCODE) { throw "signing failed ($LASTEXITCODE)" }
+          & $openssl base64 -in "$env:RUNNER_TEMP\sums.sig.der" -out 'xbox\out\SHA256SUMS.sig' -A
+          if ($LASTEXITCODE) { throw "base64 failed ($LASTEXITCODE)" }
+          # (check the signature with the key's own public half before it is uploaded)
+          & $openssl ec -in $key -pubout -out "$env:RUNNER_TEMP\pub.pem" 2>$null
+          $v = & $openssl dgst -sha256 -verify "$env:RUNNER_TEMP\pub.pem" -signature "$env:RUNNER_TEMP\sums.sig.der" $sums 2>&1
+          if ($v -notmatch 'Verified OK') { throw "the signature did not verify: $v" }
+          Write-Host "signed $sums ($($files.Count) files)"
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+
       - name: Create the release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
@@ -147,3 +176,5 @@ jobs:
           files: |
             xbox/out/Longshot.msix
             xbox/out/LongshotXbox.cer
+            xbox/out/SHA256SUMS
+            xbox/out/SHA256SUMS.sig
