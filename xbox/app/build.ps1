@@ -147,7 +147,14 @@ if ($NoTools) {
     if ($Builder) {
         if (-not (Test-Path $Builder)) { throw "no builder at $Builder" }
         Copy-Item $Builder (Join-Path $tools 'longshot-builder.exe')
-        Write-Host 'bundled longshot-builder.exe'
+        # (the C++ runtime beside the builder: the Build row runs tools/longshot-builder.exe, which opens libc++.dll
+        # from its own folder, not the package root's)
+        foreach ($dll in 'libc++.dll', 'libunwind.dll') {
+            $p = Join-Path $Mingw "x86_64-w64-mingw32\bin\$dll"
+            if (-not (Test-Path $p)) { $p = Join-Path $Mingw "bin\$dll" }
+            if (Test-Path $p) { Copy-Item $p $tools }
+        }
+        Write-Host 'bundled longshot-builder.exe (with its C++ runtime)'
     } else {
         Write-Warning 'no -Builder given: this package has no longshot-builder.exe, so its Build row can only measure this console'
     }

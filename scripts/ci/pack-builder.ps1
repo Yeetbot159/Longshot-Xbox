@@ -58,6 +58,12 @@ if ($LASTEXITCODE) { throw "the attach failed ($LASTEXITCODE)" }
 
 $path = Join-Path $env:GITHUB_WORKSPACE "$out\longshot-builder.exe"
 if (-not (Test-Path $path)) { throw "no $path" }
+# (the C++ runtime the program opens, beside it: the shaderc build names it, and a player's PC has no copy)
+foreach ($dll in 'libc++.dll', 'libunwind.dll') {
+    $p = Join-Path $mingw "x86_64-w64-mingw32\bin\$dll"
+    if (-not (Test-Path $p)) { $p = Join-Path $mingw "bin\$dll" }
+    if (Test-Path $p) { Copy-Item $p (Join-Path $env:GITHUB_WORKSPACE $out) }
+}
 # (UTF-8, no BOM: GitHub reads GITHUB_ENV as UTF-8; PowerShell 5.1's Out-File would write UTF-16)
 [System.IO.File]::AppendAllText($env:GITHUB_ENV, "BUILDER=$path`n", [System.Text.UTF8Encoding]::new($false))
 Write-Host "the release builder: $((Get-Item $path).Length) bytes"

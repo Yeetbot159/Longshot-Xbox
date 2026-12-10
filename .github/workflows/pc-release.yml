@@ -71,6 +71,12 @@ jobs:
           # the game's Rust, so a player needs neither a checkout nor cargo)
           if (-not $env:BUILDER -or -not (Test-Path $env:BUILDER)) { throw "no pack-carried builder: run the builder step first" }
           Copy-Item $env:BUILDER (Join-Path $out 'longshot-builder.exe')
+          # (the C++ runtime the builder opens, beside it: the shaderc build names it, and a player's PC has no copy)
+          $builder_dir = Split-Path $env:BUILDER -Parent
+          foreach ($dll in 'libc++.dll', 'libunwind.dll') {
+            $p = Join-Path $builder_dir $dll
+            if (Test-Path $p) { Copy-Item $p $out }
+          }
           Copy-Item 'scripts\pc\Play.bat' $out
           Copy-Item 'docs\install-pc.md' $out
 
@@ -82,7 +88,8 @@ jobs:
           $openssl = 'C:\Program Files\Git\usr\bin\openssl.exe'
           if (-not (Test-Path $openssl)) { $openssl = 'openssl' }
           $out = 'pc-release'
-          $files = @('longshot-builder.exe', 'Play.bat', 'install-pc.md')
+          # (every file the release ships, the C++ runtime included; SHA256SUMS itself is not one of them)
+          $files = Get-ChildItem $out -File | Where-Object { $_.Name -notmatch '^SHA256SUMS' } | ForEach-Object { $_.Name }
           $sums = "$out\SHA256SUMS"
           $lines = foreach ($f in $files) {
             $hash = (Get-FileHash "$out\$f" -Algorithm SHA256).Hash.ToLower()
@@ -111,6 +118,8 @@ jobs:
           body_path: docs/install-pc.md
           files: |
             pc-release/longshot-builder.exe
+            pc-release/libc++.dll
+            pc-release/libunwind.dll
             pc-release/Play.bat
             pc-release/install-pc.md
             pc-release/SHA256SUMS
