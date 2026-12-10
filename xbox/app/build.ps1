@@ -63,7 +63,9 @@ foreach ($dll in 'libc++.dll', 'libunwind.dll') {
     $p = Join-Path $Mingw "x86_64-w64-mingw32\bin\$dll"
     if (-not (Test-Path $p)) { $p = Join-Path $Mingw "bin\$dll" }
     if (-not (Test-Path $p)) { throw "no $dll in $Mingw (pass -Mingw or set LONGSHOT_MINGW)" }
-    Copy-Item $p $pkg
+    # (the real file's bytes: llvm-mingw's bin/ can hold a reparse point, which an msix would carry broken)
+    [System.IO.File]::WriteAllBytes((Join-Path $pkg $dll), [System.IO.File]::ReadAllBytes($p))
+    if (-not (Test-Path (Join-Path $pkg $dll))) { throw "$dll did not reach the package" }
 }
 if ($Renderer) {
     if (-not (Test-Path $Renderer)) { throw "no renderer at $Renderer" }
@@ -152,7 +154,9 @@ if ($NoTools) {
         foreach ($dll in 'libc++.dll', 'libunwind.dll') {
             $p = Join-Path $Mingw "x86_64-w64-mingw32\bin\$dll"
             if (-not (Test-Path $p)) { $p = Join-Path $Mingw "bin\$dll" }
-            if (Test-Path $p) { Copy-Item $p $tools }
+            if (Test-Path $p) {
+                [System.IO.File]::WriteAllBytes((Join-Path $tools $dll), [System.IO.File]::ReadAllBytes($p))
+            }
         }
         Write-Host 'bundled longshot-builder.exe (with its C++ runtime)'
     } else {

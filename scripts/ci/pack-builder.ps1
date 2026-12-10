@@ -62,7 +62,11 @@ if (-not (Test-Path $path)) { throw "no $path" }
 foreach ($dll in 'libc++.dll', 'libunwind.dll') {
     $p = Join-Path $mingw "x86_64-w64-mingw32\bin\$dll"
     if (-not (Test-Path $p)) { $p = Join-Path $mingw "bin\$dll" }
-    if (Test-Path $p) { Copy-Item $p (Join-Path $env:GITHUB_WORKSPACE $out) }
+    if (Test-Path $p) {
+        # (the real file's bytes: llvm-mingw's bin/ can hold a reparse point, which a release would carry broken)
+        [System.IO.File]::WriteAllBytes((Join-Path $env:GITHUB_WORKSPACE "$out\$dll"), [System.IO.File]::ReadAllBytes($p))
+        if (-not (Test-Path (Join-Path $env:GITHUB_WORKSPACE "$out\$dll"))) { throw "$dll did not reach the release folder" }
+    }
 }
 # (UTF-8, no BOM: GitHub reads GITHUB_ENV as UTF-8; PowerShell 5.1's Out-File would write UTF-16)
 [System.IO.File]::AppendAllText($env:GITHUB_ENV, "BUILDER=$path`n", [System.Text.UTF8Encoding]::new($false))
