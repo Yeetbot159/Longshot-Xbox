@@ -332,6 +332,17 @@ void run_romfs_optimise() {
     }
 
     fs::path out = lx::game_out(drive) / "romfs-optimised";
+    {
+        // (the app makes the folder first: the spawned python then only fills it, and a folder that cannot be made is
+        // said as such, not as python's own WinError 5)
+        std::error_code ec;
+        fs::create_directories(out, ec);
+        if (ec) {
+            S.note("Could not make " + narrow(out.wstring()) + " on the ROMFS drive: " + ec.message() +
+                   ". Is the drive writable?");
+            return finish();
+        }
+    }
     S.note("Dropping the top mip of every texture in the selected ROMFS (about a third smaller VRAM each pass)...");
 
     // (the dictionaries come from the player's own romfs, Pack\ZsDic.pack.zs)
@@ -431,6 +442,18 @@ void run_or_measure_build() {
                std::to_string(p.compile_jobs) + " job(s))...");
         fs::path out = lx::game_out(drive);
         fs::path work = lx::work_folder(drive);
+        {
+            // (the app makes them first: the builder then only fills them, and a folder that cannot be made is said as
+            // such, not as the builder's own os error 5)
+            std::error_code ec2;
+            fs::create_directories(out, ec2);
+            fs::create_directories(work, ec2);
+            if (ec2) {
+                S.note("Could not make " + narrow((out).wstring()) + " or " + narrow(work.wstring()) +
+                       " on the ROMFS drive: " + ec2.message() + ". Is the drive writable?");
+                return finish();
+            }
+        }
 
         SetEnvironmentVariableW(L"LONGSHOT_XBOX", L"1");
         SetEnvironmentVariableW(L"LONGSHOT_MINGW", mingw_dir.c_str());

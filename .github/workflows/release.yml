@@ -103,16 +103,11 @@ jobs:
           RX_CPM: ${{ env.TOOLS }}\cpm
           LONGSHOT_DIRECTX_HEADERS: ${{ env.TOOLS }}\directx-headers
 
-      - name: Build the on-console builder (longshot-builder.exe)
+      # (the app's Build row runs this, so it goes in the package: the release builder carries the tree's sources and
+      # the game's Rust, so the console builds with no checkout and no cargo)
+      - name: Build the on-console builder (longshot-builder.exe, carrying the tree)
         shell: pwsh
-        run: |
-          # (the app's Build row runs this, so it goes in the package: the release builder carries the tree's sources)
-          rustup target add x86_64-pc-windows-gnullvm
-          $env:PATH = "$env:LONGSHOT_MINGW\bin;" + $env:PATH
-          cargo build -p longshot-builder --release --target x86_64-pc-windows-gnullvm
-          if ($LASTEXITCODE) { throw "longshot-builder did not build ($LASTEXITCODE)" }
-          "BUILDER=$env:GITHUB_WORKSPACE\target\x86_64-pc-windows-gnullvm\release\longshot-builder.exe" |
-            Out-File -FilePath $env:GITHUB_ENV -Append
+        run: powershell -ExecutionPolicy Bypass -File scripts\ci\pack-builder.ps1 "${{ github.ref_name }}"
         env:
           LONGSHOT_MINGW: ${{ env.TOOLS }}\llvm-mingw
           CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER: ${{ env.TOOLS }}\llvm-mingw\bin\x86_64-w64-mingw32-clang.exe
