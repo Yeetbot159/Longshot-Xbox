@@ -38,10 +38,15 @@ jobs:
         shell: pwsh
         run: |
           rustup target add x86_64-pc-windows-gnullvm
+          $env:PATH = "$env:LONGSHOT_MINGW\bin;" + $env:PATH
           cargo build -p longshot-builder --release --target x86_64-pc-windows-gnullvm
           if ($LASTEXITCODE) { throw "longshot-builder did not build ($LASTEXITCODE)" }
         env:
           LONGSHOT_MINGW: ${{ env.TOOLS }}\llvm-mingw
+          CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER: ${{ env.TOOLS }}\llvm-mingw\bin\x86_64-w64-mingw32-clang.exe
+          CC_x86_64_pc_windows_gnullvm: ${{ env.TOOLS }}\llvm-mingw\bin\clang.exe
+          CXX_x86_64_pc_windows_gnullvm: ${{ env.TOOLS }}\llvm-mingw\bin\clang++.exe
+          AR_x86_64_pc_windows_gnullvm: ${{ env.TOOLS }}\llvm-mingw\bin\llvm-ar.exe
 
       - name: Assemble the release
         shell: pwsh
