@@ -101,9 +101,9 @@ elsewhere. `--keep-lods 0` keeps every LOD and only welds; `--cell 0` (the defau
 
 ## The zstd stack
 
-The batch driver re-compresses with `../romfs-optimise/hookymod` (HookyMod, imported rather than
-copied: its own licence and license note live in that folder). The `ZsDic.pack.zs` dictionaries are
-extracted from the player's own dump; they are not in this repository and must never be committed.
+The batch driver re-compresses with `../romfs-optimise/hookymod` ([HookyMod](https://github.com/NuxsGit/HookyMod) by
+NuxsGit, imported rather than copied: its own licence and license note live in that folder). The `ZsDic.pack.zs`
+dictionaries are extracted from the player's own dump; they are not in this repository and must never be committed.
 
 ## Where the format is documented
 

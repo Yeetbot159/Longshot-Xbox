@@ -35,10 +35,10 @@ Re-compresses with the same dictionary id as the original, so the game reads it 
 
 - `bntx_mipdrop2.py` — the BNTX mip-drop transform. This project's own code (`struct`, `sys` only).
 - `bntx_mipdrop_batch.py` — the batch driver over a romfs tree. This project's own code.
-- `hookymod/` (`zs.py`, `native.py`, `sarc.py`, `util.py`) — **HookyMod**, by its author, under the
-  **HookyMod Noncommercial License 1.0** (`LICENSE-HookyMod.txt`, included here). Vendored into this
-  tool with the **express permission of its author**, who has stopped maintaining the project. That
-  permission covers this use only; the license's terms still apply to the vendored files.
+- `hookymod/` (`zs.py`, `native.py`, `sarc.py`, `util.py`) — **[HookyMod](https://github.com/NuxsGit/HookyMod)** by
+  **NuxsGit**, under the **HookyMod Noncommercial License 1.0** (`LICENSE-HookyMod.txt`, included here). Vendored into
+  this tool with NuxsGit's **express permission**, who has stopped maintaining the project. That permission covers this
+  use only; the license's terms still apply to the vendored files.
 
 The dictionary (`ZsDic.pack.zs`) is extracted from the player's own game dump. It is **not** part of
 this repository and must never be committed — the repo gitignores `*.nup`, `romfs/` and `exefs/` for
