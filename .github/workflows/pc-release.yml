@@ -67,7 +67,10 @@ jobs:
         run: |
           $out = 'pc-release'
           New-Item -ItemType Directory -Force $out | Out-Null
-          Copy-Item 'target\x86_64-pc-windows-gnullvm\release\longshot-builder.exe' $out
+          # (the pack-carried builder the pack-builder step made, not the plain cargo one: it carries the tree and
+          # the game's Rust, so a player needs neither a checkout nor cargo)
+          if (-not $env:BUILDER -or -not (Test-Path $env:BUILDER)) { throw "no pack-carried builder: run the builder step first" }
+          Copy-Item $env:BUILDER (Join-Path $out 'longshot-builder.exe')
           Copy-Item 'scripts\pc\Play.bat' $out
           Copy-Item 'docs\install-pc.md' $out
 
