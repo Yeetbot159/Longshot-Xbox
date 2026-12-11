@@ -194,7 +194,14 @@ int api_shot(const char* path, int64_t after, void (*done)(void* ctx, int64_t pr
 // null before it calls, except the ones the struct's own comment names; a null there is the renderer's own. Kept non-null so
 // a game build against main's seam never calls through a null table entry.)
 void api_nvn_pool_created(uint64_t, uint64_t) {}
-void api_nvn_vmap_changing(uint64_t, uint64_t) {}
+void api_nvn_vmap_changing(uint64_t, uint64_t size) {
+    // (the game is about to give the pages up or move them: the GPU's stores into them, and its texture writes, must be in
+    // guest memory first, as the Vulkan back end's vmap_changing settles them. A full finish: the remap is rare, and a later
+    // read of the old pages through the CPU must see the GPU's writes)
+    if (!size) return;
+    mkwvk::FpsRender fr;
+    finish();
+}
 void api_nvn_texture_created(const nvn_tex*) {}
 void api_nvn_program_created(const nvn_prog*) {}
 int api_output_preview_stage(const nvn_tex*) { return 0; }

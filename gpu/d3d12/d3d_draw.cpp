@@ -584,9 +584,8 @@ bool setup() {
         logf("d3d12: draws: shader model 6.%d: the draws need 6.6; nothing is drawn", dev.caps.shader_model_minor);
         return false;
     }
-    // (the guest's warps are 32 lanes: a narrower host wave, or a wider one that runs two guest warps as one, makes the game's
-    // unpartitioned votes and ballots disagree. A range from 32 up is accepted (32 alone, or 32 to 64 with the wider wave
-    // warned about); RX_D3D12_STRICT_WAVES=1 requires exactly 32)
+    // (the guest's warps are 32 lanes. A narrower host wave is refused; a wider range is accepted, since the shader profile
+    // lowers it as partitioned guest warps (d3d_shader.cpp), and RX_D3D12_STRICT_WAVES=1 requires exactly 32)
     const bool narrow = dev.caps.wave_min < 32;
     const bool wider = dev.caps.wave_max > 32;
     if (narrow || (wider && env_on("RX_D3D12_STRICT_WAVES"))) {
@@ -595,8 +594,8 @@ bool setup() {
         return false;
     }
     if (wider)
-        logf("d3d12: draws: waves of %u to %u lanes; the guest's warps are 32 (RX_D3D12_STRICT_WAVES=1 refuses these adapters,\n"
-             "       and a driver that picks the wide wave can make the game's unpartitioned votes and ballots disagree)",
+        logf("d3d12: draws: waves of %u to %u lanes: the guest's 32-lane warps are lowered as partitioned guest warps "
+             "(RX_D3D12_STRICT_WAVES=1 refuses these adapters)",
              dev.caps.wave_min, dev.caps.wave_max);
     D3D12_HEAP_PROPERTIES hp{};
     hp.Type = D3D12_HEAP_TYPE_UPLOAD;
