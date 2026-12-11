@@ -354,7 +354,6 @@ Id EmitGetAttribute(EmitContext& ctx, IR::Attribute attr, Id vertex) {
         return ctx.OpBitcast(ctx.F32[1], ctx.OpLoad(ctx.U32[1], ctx.primitive_id));
     case IR::Attribute::Layer:
         return ctx.OpBitcast(ctx.F32[1], ctx.OpLoad(ctx.U32[1], ctx.layer));
-    case IR::Attribute::PositionX:
     case IR::Attribute::PositionZ: {
         const Id value{ctx.OpLoad(
             ctx.F32[1],
@@ -374,6 +373,7 @@ Id EmitGetAttribute(EmitContext& ctx, IR::Attribute attr, Id vertex) {
                                         ctx.OpULessThan(ctx.U1, bits, ctx.Const(0x7f800000u)))};
         return ctx.OpSelect(ctx.F32[1], moved, nearer, value);
     }
+    case IR::Attribute::PositionX:
     case IR::Attribute::PositionY:
     case IR::Attribute::PositionW:
         return ctx.OpLoad(
@@ -407,9 +407,15 @@ Id EmitGetAttribute(EmitContext& ctx, IR::Attribute attr, Id vertex) {
                             ctx.OpBitcast(ctx.F32[1], ctx.Const((std::numeric_limits<u32>::max)())),
                             ctx.f32_zero_value);
     case IR::Attribute::PointSpriteS:
+        if (!ValidId(ctx.point_coord)) {   // (Profile::has_no_point_coord: the pixel's centre)
+            return ctx.Const(0.5f);
+        }
         return ctx.OpLoad(ctx.F32[1],
                           ctx.OpAccessChain(ctx.input_f32, ctx.point_coord, ctx.u32_zero_value));
     case IR::Attribute::PointSpriteT:
+        if (!ValidId(ctx.point_coord)) {   // (Profile::has_no_point_coord: the pixel's centre)
+            return ctx.Const(0.5f);
+        }
         return ctx.OpLoad(ctx.F32[1],
                           ctx.OpAccessChain(ctx.input_f32, ctx.point_coord, ctx.Const(1U)));
     case IR::Attribute::TessellationEvaluationPointU:

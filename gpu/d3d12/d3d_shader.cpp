@@ -724,15 +724,17 @@ const Mesa& mesa() {
     static const Mesa m = [] {
         Mesa r;
         std::vector<std::wstring> tries;
+        const std::wstring folder = own_folder();
         if (const char* e = getenv("RX_D3D12_MESA"); e && *e) {
             std::wstring w = widen(e);
             if (w.size() < 4 || _wcsicmp(w.c_str() + w.size() - 4, L".dll")) w += L"\\spirv_to_dxil.dll";
+            // (a relative path is under the renderer's folder, not the process's current directory)
+            if (w.empty() || (w[0] != L'\\' && !(w.size() > 1 && w[1] == L':'))) w = folder + L"\\" + w;
             tries.push_back(w);
         }
-        tries.push_back(own_folder() + L"\\spirv_to_dxil.dll");
-        tries.push_back(L"spirv_to_dxil.dll");
+        tries.push_back(folder + L"\\spirv_to_dxil.dll");
         for (const std::wstring& t : tries) {
-            HMODULE h = LoadLibraryExW(t.c_str(), nullptr, t.find(L'\\') != std::wstring::npos ? LOAD_WITH_ALTERED_SEARCH_PATH : 0);
+            HMODULE h = LoadLibraryExW(t.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
             if (!h) continue;
             r.convert = (spirv_to_dxil_fn)(void*)GetProcAddress(h, "spirv_to_dxil");
             r.release = (spirv_to_dxil_free_fn)(void*)GetProcAddress(h, "spirv_to_dxil_free");
@@ -744,10 +746,10 @@ const Mesa& mesa() {
             }
             r.where = narrow(t.c_str());
             r.version = version ? version() : 0;
-            wchar_t loaded[MAX_PATH];
+            wchar_t loaded[32768];
             WIN32_FILE_ATTRIBUTE_DATA fa{};
-            if (const DWORD n = GetModuleFileNameW(h, loaded, MAX_PATH);
-                n && n < MAX_PATH && GetFileAttributesExW(loaded, GetFileExInfoStandard, &fa))
+            if (const DWORD n = GetModuleFileNameW(h, loaded, (DWORD)(sizeof loaded / sizeof *loaded));
+                n && n < (DWORD)(sizeof loaded / sizeof *loaded) && GetFileAttributesExW(loaded, GetFileExInfoStandard, &fa))
                 r.file = ((uint64_t)fa.nFileSizeHigh << 32 | fa.nFileSizeLow) * 1099511628211ull ^
                          ((uint64_t)fa.ftLastWriteTime.dwHighDateTime << 32 | fa.ftLastWriteTime.dwLowDateTime);
             logf("d3d12: shaders: Mesa's spirv_to_dxil from %s%s", r.where.c_str(),

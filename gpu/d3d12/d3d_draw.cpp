@@ -580,6 +580,24 @@ bool setup() {
         logf("d3d12: draws: resource binding tier %d: the unbounded tables need tier 3; nothing is drawn", dev.caps.binding_tier);
         return false;
     }
+    if (dev.caps.shader_model_minor < 6) {   // (0x66: the 64-bit atomics the guest's storage buffers take are 6.6's)
+        logf("d3d12: draws: shader model 6.%d: the draws need 6.6; nothing is drawn", dev.caps.shader_model_minor);
+        return false;
+    }
+    // (the guest's warps are 32 lanes: a narrower host wave, or a wider one that runs two guest warps as one, makes the game's
+    // unpartitioned votes and ballots disagree. A range from 32 up is accepted (32 alone, or 32 to 64 with the wider wave
+    // warned about); RX_D3D12_STRICT_WAVES=1 requires exactly 32)
+    const bool narrow = dev.caps.wave_min < 32;
+    const bool wider = dev.caps.wave_max > 32;
+    if (narrow || (wider && env_on("RX_D3D12_STRICT_WAVES"))) {
+        logf("d3d12: draws: waves of %u to %u lanes: the guest's 32-lane warps need a 32-lane wave%s; nothing is drawn",
+             dev.caps.wave_min, dev.caps.wave_max, wider ? " (RX_D3D12_STRICT_WAVES=1)" : "");
+        return false;
+    }
+    if (wider)
+        logf("d3d12: draws: waves of %u to %u lanes; the guest's warps are 32 (RX_D3D12_STRICT_WAVES=1 refuses these adapters,\n"
+             "       and a driver that picks the wide wave can make the game's unpartitioned votes and ballots disagree)",
+             dev.caps.wave_min, dev.caps.wave_max);
     D3D12_HEAP_PROPERTIES hp{};
     hp.Type = D3D12_HEAP_TYPE_UPLOAD;
     D3D12_RESOURCE_DESC rd{};
@@ -2679,8 +2697,7 @@ bool gp_push_searches(const uint32_t* push) {
 /// VRAM when a dispatch's atomics write it: the bounce above). Otherwise a snapshot, kStorageCap at most, whose stores stay in
 /// it. false: none (a null view goes there)
 bool storage_view(const State& s, const Stage& st, const Shader::StorageBufferDescriptor& d, uint32_t k,
-                  D3D12_CPU_DESCRIPTOR_HANDLE at) {
-    if (!storage.size) return false;
+                  D3D12_CPU_DESCRIPTOR_HANDLE at, bool* no_ring = nullptr) {
     const uint32_t off = d.cbuf_offset + k * 16;
     uint64_t addr = 0, size = 0;
     bool bare = false;
@@ -2808,6 +2825,10 @@ bool storage_view(const State& s, const Stage& st, const Shader::StorageBufferDe
     if (d.is_written) {
         static int logged;
         if (logged++ < 4) logf("d3d12: a shader writes a storage buffer: its stores stay on the GPU, in the snapshot it was given");
+    }
+    if (!storage.size) {   // (a snapshot needs the upload ring; a pool opened in place above does not)
+        if (no_ring) *no_ring = true;
+        return false;
     }
     const uint64_t got = storage.alloc(n, 256);
     if (got == kNone) return false;
@@ -2995,7 +3016,17 @@ bool stage_tables(const State& s, const Stage& st, Tables* t) {
         const auto& d = info.storage_buffers_descriptors[i];
         for (uint32_t k = 0; k < std::max(1u, d.count) && reg + k < t->n[kUav]; k++) {
             const D3D12_CPU_DESCRIPTOR_HANDLE at = view_at(uav0 + reg + k);
-            if (!storage_view(s, st, d, k, at)) null_uav(at, D3D12_UAV_DIMENSION_BUFFER, DXGI_FORMAT_R32_TYPELESS, true);
+            bool no_ring = false;
+            if (!storage_view(s, st, d, k, at, &no_ring)) {
+                if (no_ring) {   // (a bound buffer whose snapshot needs the upload ring: leave the draw out, not a null UAV reading zeros)
+                    static int told;
+                    if (told++ < 8)
+                        logf("d3d12: draws: no GPU upload heap for the storage ring, and a storage buffer is not in a pool "
+                             "opened in place: the draw is left out");
+                    return false;
+                }
+                null_uav(at, D3D12_UAV_DIMENSION_BUFFER, DXGI_FORMAT_R32_TYPELESS, true);   // (nothing bound there)
+            }
             mark(uav0 + reg + k);
         }
     }
@@ -6700,5 +6731,9 @@ void list_state_lost() {
     heaps_set_at = graphics_root_at = compute_root_at = pso_at = topology_at = ~0ull;
     bound_targets.list = ~0ull;
 }
+
+// (the draws' checks before the host is told this back end starts: the same setup a draw makes lazily, but now, so an adapter
+// that cannot draw falls back to Vulkan instead of presenting nothing; F1 of the port's review)
+bool draw_path_ready() { return setup(); }
 
 }  // namespace d3d

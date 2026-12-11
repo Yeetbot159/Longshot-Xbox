@@ -744,35 +744,53 @@ static void flush_early(void) {
     ReleaseSRWLockExclusive(&early_lock);
 }
 
-/* dll: longshot_vk.dll (longshot_vk.so on Linux), the Vulkan back end: one export */
+/* dll: longshot_vk.dll (longshot_vk.so on Linux), the back end: one export */
 static const MkwVkRenderer *load_vulkan(const char *dll) {
-    char path[MAX_PATH];
-    const DWORD n = GetModuleFileNameA(NULL, path, MAX_PATH);
-    char *slash = n ? (strrchr(path, '\\') ? strrchr(path, '\\') : strrchr(path, '/')) : NULL;   /* (linux: '/') */
-    if (!slash || (size_t)(slash + 1 - path) + strlen(dll) >= sizeof path) return NULL;   /* (a path near MAX_PATH) */
-    memcpy(slash + 1, dll, strlen(dll) + 1);
-    HMODULE m = LoadLibraryA(path);
-    if (!m) {
+    char shown[4096];   /* the path as a log shows it: UTF-8 on Windows */
 #ifdef _WIN32
-        hos_log("rx: %s did not load (%lu): nothing is drawn", path, GetLastError());
-#else   /* (why, as dlerror() said: a missing file, a glibc too old, a wrong ELF class. The line names the file
-           LoadLibraryA opened, longshot_vk.so, and drops dlerror()'s leading "<that file>: ", so the path, home folder
-           included, is in it once. wgr_start draws nothing) */
+    /* (a wide path: a supported folder can pass MAX_PATH bytes in UTF-8 long before its UTF-16 path is long. Static: this
+       runs at startup only, one call at a time) */
+    static wchar_t dir[32768], path[32768];
+    const DWORD n = GetModuleFileNameW(NULL, dir, (DWORD)(sizeof dir / sizeof *dir));
+    wchar_t *slash = n && n < (DWORD)(sizeof dir / sizeof *dir) ? (wcsrchr(dir, L'\\') ? wcsrchr(dir, L'\\') : wcsrchr(dir, L'/')) : NULL;
+    wchar_t name[128];
+    if (!slash || !MultiByteToWideChar(CP_UTF8, 0, dll, -1, name, (int)(sizeof name / sizeof *name))) return NULL;
+    const size_t dir_len = (size_t)(slash - dir + 1);
+    if (dir_len + wcslen(name) >= sizeof path / sizeof *path) return NULL;
+    memcpy(path, dir, dir_len * sizeof *path);
+    wcscpy(path + dir_len, name);
+    if (WideCharToMultiByte(CP_UTF8, 0, path, -1, shown, sizeof shown, NULL, NULL) == 0) strcpy(shown, "?");
+    HMODULE m = LoadLibraryW(path);
+    if (!m) {
+        hos_log("rx: %s did not load (%lu): nothing is drawn", shown, GetLastError());
+        return NULL;
+    }
+#else
+    char path[4096];   /* (a Linux path: bytes, up to PATH_MAX) */
+    const DWORD n = GetModuleFileNameA(NULL, path, (DWORD)sizeof path);
+    char *slash = n ? (strrchr(path, '\\') ? strrchr(path, '\\') : strrchr(path, '/')) : NULL;   /* (linux: '/') */
+    if (!slash || (size_t)(slash + 1 - path) + strlen(dll) >= sizeof path) return NULL;
+    memcpy(slash + 1, dll, strlen(dll) + 1);
+    memcpy(shown, path, strlen(path) + 1);
+    HMODULE m = LoadLibraryA(path);
+    if (!m) {   /* (why, as dlerror() said: a missing file, a glibc too old, a wrong ELF class. The line names the file
+                    LoadLibraryA opened, longshot_vk.so, and drops dlerror()'s leading "<that file>: ", so the path, home
+                    folder included, is in it once. wgr_start draws nothing) */
         char *ext = strrchr(path, '.');
         if (ext && !strcmp(ext, ".dll")) strcpy(ext, ".so");
         const char *why = hos_load_error();
         const size_t n_path = strlen(path);
         if (!strncmp(why, path, n_path) && !strncmp(why + n_path, ": ", 2)) why += n_path + 2;
         hos_log("rx: %s did not load (%s): nothing is drawn", path, why);
-#endif
         return NULL;
     }
+#endif
     vk_module = m;
     hos_start_mark("renderer");   /* (its library loaded) */
     (void)InterlockedExchangePointer((PVOID *)&texture_decoder, (void *)GetProcAddress(m, "mkwvk_texture_decode"));   /* (longshot) */
     mkwvk_init_fn init = (mkwvk_init_fn)(void *)GetProcAddress(m, "mkwvk_init");
     if (!init) {
-        hos_log("rx: %s has no mkwvk_init: nothing is drawn", path);
+        hos_log("rx: %s has no mkwvk_init: nothing is drawn", shown);
         return NULL;
     }
     const MkwVkRenderer *r = init(&vk_host);

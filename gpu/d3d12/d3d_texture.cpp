@@ -1809,13 +1809,22 @@ bool storage_all_zero(uint64_t gpu, uint64_t size) {
 bool tex_refresh(Tex* x) {
     const uint32_t gen = memory_generation();
     bool stale = !x->uploaded;
+    // (a generation's check is kept only once it passed: an upload that fails leaves it unadvanced, so the next draw in the
+    // same generation tries again rather than taking the old resource as current)
     if (!stale && x->checked_gen != gen) {
-        x->checked_gen = gen;
-        stale = storage_written_since(x->gpu, x->L.size, x->upload_gen);
+        if (storage_written_since(x->gpu, x->L.size, x->upload_gen))
+            stale = true;
+        else
+            x->checked_gen = gen;
     }
     if (!stale && x->mapping) {   // (a virtual pool's pages mapped elsewhere since: other memory at its address)
         const uint32_t vg = vmap_generation();
-        if (vg != x->vmap_seen) x->vmap_seen = vg, stale = storage_mapping(x->gpu, x->L.size) != x->mapping;
+        if (vg != x->vmap_seen) {
+            if (storage_mapping(x->gpu, x->L.size) != x->mapping)
+                stale = true;
+            else
+                x->vmap_seen = vg;
+        }
     }
     if (!stale) return true;
     // (a new committed one of all-zero storage: the resource is zero already. The 12288 x 12288 D16 shadow map's 288 MB, fresh

@@ -6,6 +6,10 @@
 
 namespace d3d {
 
+/// The draws' checks (setup) before the host is told this back end starts: false when it cannot draw, and the host starts
+/// Vulkan instead (F1 of the port's review)
+bool draw_path_ready();
+
 /// A draw as the op stream gives it (NOP_DRAW, NOP_DRAW_IDX)
 struct DrawArgs {
     int prim = 0;          // NVNdrawPrimitive
