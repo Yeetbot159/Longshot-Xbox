@@ -17,11 +17,13 @@
 //! player's yes; never on by default) every build's end is sent on its own, with no log.
 
 use crash::build_report as br;
+#[cfg(feature = "ui")]
 use crash::flow::Page;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 /// The process's windows (one Slint event loop a process): opened only when one is shown.
+#[cfg(feature = "ui")]
 pub fn ui() -> &'static ui::Ui {
     static UI: OnceLock<ui::Ui> = OnceLock::new();
     UI.get_or_init(ui::Ui::new)
@@ -37,7 +39,10 @@ pub struct Windows;
 
 impl crate::progress::UserUi for Windows {
     fn step(&mut self, text: &str, fraction: f64) {
+        #[cfg(feature = "ui")]
         ui().step(text, fraction);
+        #[cfg(not(feature = "ui"))]
+        let _ = (text, fraction);
     }
 
     fn error(&mut self, text: &str) {
@@ -47,6 +52,7 @@ impl crate::progress::UserUi for Windows {
     }
 
     fn done(&mut self) {
+        #[cfg(feature = "ui")]
         ui().done();
     }
 }
@@ -80,13 +86,24 @@ pub fn folder_of(program: &Path) -> PathBuf {
 fn tell(s: &crash::Shown) -> bool {
     use crate::output::Output;
     match output() {
-        Output::User => match ui().crash_window(s) {
-            Ok(_) => true,
-            Err(e) => {
-                eprintln!("longshot: {}\nlongshot: ({e}: it is shown at the next start)", s.text());
-                false
+        Output::User => {
+            #[cfg(feature = "ui")]
+            {
+                match ui().crash_window(s) {
+                    Ok(_) => true,
+                    Err(e) => {
+                        eprintln!("longshot: {}\nlongshot: ({e}: it is shown at the next start)", s.text());
+                        false
+                    }
+                }
             }
-        },
+            // (no ui feature: a window cannot be shown, so the crash is said as text, the record kept for next start)
+            #[cfg(not(feature = "ui"))]
+            {
+                eprintln!("longshot: {}", s.text());
+                true
+            }
+        }
         Output::Json => {
             build_core::report::Reporter::stdout(build_core::report::Format::Json).send(
                 build_core::report::Event::Crash {
@@ -148,7 +165,10 @@ pub fn pick() -> Option<PathBuf> {
     if !output().windows() {
         return None;
     }
-    ui().pick_game().ok().flatten()
+    #[cfg(feature = "ui")]
+    return ui().pick_game().ok().flatten();
+    #[cfg(not(feature = "ui"))]
+    None
 }
 
 // ---- a build's report ----
@@ -337,6 +357,7 @@ pub fn set_builder(release: Option<&str>, builder: &str) {
 
 /// The error window (`--output user`): the error, and Send report (a failed build's: its report shown in full
 /// first), Open the log folder, Save diagnostics, Close. Whether a window showed it.
+#[cfg(feature = "ui")]
 pub fn error_window(text: &str) -> bool {
     if !output().windows() {
         return false;
@@ -406,6 +427,11 @@ pub fn error_window(text: &str) -> bool {
             _ => return true,
         }
     }
+}
+
+#[cfg(not(feature = "ui"))]
+pub fn error_window(_text: &str) -> bool {
+    false
 }
 
 /// `longshot-builder diagnostics --out <zip> [--profile <dir>] [--folder <game folder>]`: the diagnostics bundle, for

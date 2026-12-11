@@ -161,8 +161,11 @@ pub fn run(args: &[String]) -> ExitCode {
     let o = crate::output::set(asked);
     let r = Reporter::stdout(o.format());
     let cancel = Cancel::default();
-    let c = cancel.clone();
-    crate::after::ui().on_cancel(move || c.set());
+    #[cfg(feature = "ui")]
+    {
+        let c = cancel.clone();
+        crate::after::ui().on_cancel(move || c.set());
+    }
     match fetch(&a, &r, &cancel, true) {
         Ok(f) => {
             r.send(fetched_event(&f));

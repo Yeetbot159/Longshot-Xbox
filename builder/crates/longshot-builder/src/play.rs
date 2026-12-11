@@ -511,6 +511,7 @@ impl Host for Player<'_> {
         // (Windows: out of the builder's job, which ends what is in it with the builder; Linux: SIGTERM and SIGINT
         // passed on to it. Its process and start for its crash records; its out-of-memory watch: after.rs)
         // (the progress window closes as the game starts; the game opens its own)
+        #[cfg(feature = "ui")]
         crate::after::ui().done();
         let started = crash::store::now();
         // (the game's log file, the builder's at every start but a --prepare-shaders run: the runs before turned over,
@@ -642,13 +643,18 @@ pub fn confirm(c: &modhook::Confirmation) -> bool {
     let why = if !output.windows() {
         "a window is needed to ask the player (--output user)".to_string()
     } else {
-        let facts: Vec<(&str, &str)> = c.facts.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-        let lines = [c.body.as_str()];
-        let asked = ui::Confirm { title: &c.title, lines: &lines, facts: &facts, accept: "Accept", decline: "Decline" };
-        match crate::after::ui().confirm(&asked) {
-            Ok(accepted) => return accepted,
-            Err(e) => e.to_string(),
+        #[cfg(feature = "ui")]
+        {
+            let facts: Vec<(&str, &str)> = c.facts.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+            let lines = [c.body.as_str()];
+            let asked = ui::Confirm { title: &c.title, lines: &lines, facts: &facts, accept: "Accept", decline: "Decline" };
+            match crate::after::ui().confirm(&asked) {
+                Ok(accepted) => return accepted,
+                Err(e) => e.to_string(),
+            }
         }
+        #[cfg(not(feature = "ui"))]
+        "a window is needed to ask the player (this builder has no ui)".to_string()
     };
     crate::output::log(format!("\"{}\" declined: {why}", c.title));
     if output == crate::output::Output::Json {

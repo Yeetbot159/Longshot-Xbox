@@ -448,7 +448,8 @@ def cmd_build(a):
     for k in ("RUSTUP_TOOLCHAIN", "CARGO_BUILD_TARGET", "RUSTFLAGS", "CARGO_PROFILE_DIST_LTO", "LONGSHOT_SOURCES"):
         env.pop(k, None)
     cmd = [os.path.join(bin_dir, "cargo" + exe), "build", "--profile", a.profile, "--locked", "--offline",
-           "-p", "longshot-builder", "--target", triple] + (["--jobs", str(a.jobs)] if a.jobs else [])
+           "-p", "longshot-builder", "--target", triple] + (["--no-default-features"] if a.no_ui else []) \
+        + (["--jobs", str(a.jobs)] if a.jobs else [])
     print("longshot_builder: %s (Rust %s, linker %s)" % (" ".join(cmd[1:]), rust_toolchain.RUST_VERSION, linker), flush=True)
     if subprocess.run(cmd, cwd=ROOT, env=env).returncode:
         fail("cargo build failed")
@@ -620,6 +621,9 @@ def main(argv=None):
     b.add_argument("--work", help="where the build is made (default: <cache>-work, never inside the cache)")
     b.add_argument("--out", help="its path (default: build-linux/longshot-builder or build-windows/longshot-builder.exe)")
     b.add_argument("--jobs", type=int, help="cargo's jobs")
+    b.add_argument("--no-ui", action="store_true",
+                   help="a console/headless builder: without the desktop windows (no ui feature, so no desktop-only DLL "
+                        "imports a console lacks: dwmapi, comctl32, uxtheme, shell32, hid, ...)")
     b.add_argument("--symbols", help="strip the program, keeping its symbols in this file (a release's); without it "
                                      "they stay in the program")
     b.add_argument("--this-pc", action="store_true",

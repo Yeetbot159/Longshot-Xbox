@@ -2,10 +2,12 @@
 # pack (build-driver's sources format, longshot-packager's `sources` + `attach`), so the program carries what it builds
 # from and a player needs no checkout. The zstd the pack's members are compressed with is the pin (builder/tools/pins.sh).
 #
-#     powershell -File scripts\ci\pack-builder.ps1 <tag>
+#     powershell -File scripts\ci\pack-builder.ps1 <tag> [-NoUi]
 #
 # Leaves the release's longshot-builder.exe under release-builder\, and writes BUILDER=<its path> into GITHUB_ENV.
-param([Parameter(Mandatory = $true)][string]$Tag)
+# -NoUi: a console/headless builder without the desktop windows (no ui feature), so it imports no desktop-only DLL a
+# console lacks (dwmapi, comctl32, uxtheme, shell32, hid, ...).
+param([Parameter(Mandatory = $true)][string]$Tag, [switch]$NoUi)
 $ErrorActionPreference = 'Stop'
 $mingw = $env:LONGSHOT_MINGW
 if (-not $mingw) { throw 'LONGSHOT_MINGW is not set' }
@@ -32,7 +34,8 @@ $builder = "target\$triple\release\longshot-builder.exe"
 # (the builder exactly as forgejo's release makes it: scripts/longshot_builder.py, which links the C and C++ runtimes
 # static from tools.lock's own toolchain. A `cargo build` with hand-set flags took the shaderc's -lc++ DLL import and
 # linked a builder that needs libc++.dll, which a player's PC does not have.)
-python -I scripts/longshot_builder.py build --target windows --llvm-mingw $mingw --out $builder
+$noUiArgs = if ($NoUi) { @('--no-ui') } else { @() }
+python -I scripts/longshot_builder.py build --target windows --llvm-mingw $mingw --out $builder @noUiArgs
 if ($LASTEXITCODE) { throw "longshot_builder.py build failed ($LASTEXITCODE)" }
 if (-not (Test-Path $builder)) { throw "no $builder after longshot_builder.py build" }
 

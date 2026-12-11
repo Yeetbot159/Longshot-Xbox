@@ -35,7 +35,13 @@ sha2.workspace = true
 sites.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
-ui.workspace = true
+# (the desktop windows (Slint/winit/rfd), pulled in only by `--output user`: a console builder is built without the
+# default `ui` feature, so it imports no desktop-only DLL (dwmapi, comctl32, uxtheme, shell32, hid, ...) a console lacks)
+ui = { workspace = true, optional = true }
+
+[features]
+default = ["ui"]
+ui = ["dep:ui"]
 
 # (build.rs: the Windows program's version resource)
 [build-dependencies]
