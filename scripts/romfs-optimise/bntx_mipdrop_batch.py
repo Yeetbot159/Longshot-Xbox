@@ -72,7 +72,9 @@ def main():
             rel = os.path.relpath(full, src_root)
             if only and only not in rel:
                 continue
-            work.append((full, os.path.join(out_dir, rel)))
+            # (normpath: a drive whose root keeps a trailing separator, or a rel that starts with one, would
+            # otherwise make a `\\` in the middle of the path, which some console file systems refuse with EINVAL)
+            work.append((full, os.path.normpath(os.path.join(out_dir, rel))))
             if limit and len(work) >= limit:
                 break
         if limit and len(work) >= limit:
