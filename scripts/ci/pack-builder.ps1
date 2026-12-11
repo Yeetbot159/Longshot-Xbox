@@ -49,6 +49,7 @@ if (-not (Test-Path $game_rust)) { throw "no $game_rust" }
 & $packager release sources --out "$out\pack.lspak" --version $Tag --root . `
     --tools "build\longshot-builder-rust" `
     --tool "llvm-mingw=$mingw" `
+    --tool "ffmpeg=$env:LONGSHOT_FFMPEG" `
     --add "longshot-rs/prebuilt/windows-x64/liblongshot_rs.a=$game_rust"
 if ($LASTEXITCODE) { throw "the pack failed ($LASTEXITCODE)" }
 & $packager release attach $builder "$out\pack.lspak" --out "$out\longshot-builder.exe"

@@ -17,6 +17,9 @@ param(
     [string]$Version = '1.0.0.0',
     [string]$Mesa = $(if ($env:LONGSHOT_MESA) { $env:LONGSHOT_MESA } else { 'D:\longshot-tools\mesa-eval\x\x64' }),
     [string]$Mingw = $(if ($env:LONGSHOT_MINGW) { $env:LONGSHOT_MINGW } else { 'D:\longshot-tools\llvm-mingw-20261104-ucrt-x86_64' }),
+    # (the FFmpeg prefix: host/nn_video.c includes <libavcodec/avcodec.h>, and build-compile takes it from
+    # LONGSHOT_FFMPEG — its include/ and lib/ go in the package as tools/ffmpeg)
+    [string]$Ffmpeg = $(if ($env:LONGSHOT_FFMPEG) { $env:LONGSHOT_FFMPEG } else { 'D:\longshot-tools\ffmpeg' }),
     [string]$Renderer = '',
     [string]$RendererD3D12 = '',
     [string]$Dxil = '',
@@ -135,6 +138,14 @@ if ($NoTools) {
         $p = Join-Path $RepoRoot $dir
         if (-not (Test-Path $p)) { throw "no $dir in the checkout (the build compiles it: pass -NoTools to leave it out)" }
         Copy-Item -Recurse $p (Join-Path $tools $dir)
+    }
+    # (the FFmpeg prefix: host/nn_video.c includes <libavcodec/avcodec.h>, and build-compile reads it from
+    # LONGSHOT_FFMPEG — a package's tools/ffmpeg is found the same way)
+    if ($Ffmpeg -and (Test-Path $Ffmpeg)) {
+        Copy-Item -Recurse $Ffmpeg (Join-Path $tools 'ffmpeg')
+        Write-Host 'bundled the FFmpeg headers and libraries (tools/ffmpeg)'
+    } else {
+        Write-Warning "no FFmpeg at '$Ffmpeg': the Build row will fail on host/nn_video.c (pass -Ffmpeg or set LONGSHOT_FFMPEG)"
     }
     # (the ROMFS optimiser's scripts, run by the Optimise ROMFS row with the bundled Python, which has zstandard)
     $romfs_opt = Join-Path $RepoRoot 'scripts\romfs-optimise'
