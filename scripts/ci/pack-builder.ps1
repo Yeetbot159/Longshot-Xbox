@@ -49,9 +49,14 @@ $packager = "target\$triple\release\longshot-packager.exe"
 $game_rust = "target\$triple\game\liblongshot_rs.a"
 if (-not (Test-Path $game_rust)) { throw "no $game_rust" }
 
+# (a console package already carries tools/llvm-mingw (xbox/app/build.ps1), whose files execute in the package dir; the
+# builder's own copy, unpacked into the AppContainer's cache, does not — clang-23: Permission denied. The console builder
+# carries none and takes LONGSHOT_MINGW, which the launcher points at the package's executable tools. A PC builder has no
+# package, so it carries llvm-mingw itself.)
+$llvmTool = if ($NoUi) { @() } else { @('--tool', "llvm-mingw=$mingw") }
 & $packager release sources --out "$out\pack.lspak" --version $Tag --root . `
     --tools "build\longshot-builder-rust" `
-    --tool "llvm-mingw=$mingw" `
+    @llvmTool `
     --tool "ffmpeg=$env:LONGSHOT_FFMPEG" `
     --add "longshot-rs/prebuilt/windows-x64/liblongshot_rs.a=$game_rust"
 if ($LASTEXITCODE) { throw "the pack failed ($LASTEXITCODE)" }
