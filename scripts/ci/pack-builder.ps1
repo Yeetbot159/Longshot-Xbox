@@ -34,8 +34,10 @@ $builder = "target\$triple\release\longshot-builder.exe"
 # (the builder exactly as forgejo's release makes it: scripts/longshot_builder.py, which links the C and C++ runtimes
 # static from tools.lock's own toolchain. A `cargo build` with hand-set flags took the shaderc's -lc++ DLL import and
 # linked a builder that needs libc++.dll, which a player's PC does not have.)
-$noUiArgs = if ($NoUi) { @('--no-ui') } else { @() }
-python -I scripts/longshot_builder.py build --target windows --llvm-mingw $mingw --out $builder @noUiArgs
+# (the whole argument list splatted: a single-element `@('--no-ui')` splat is flattened to its characters by pwsh)
+$buildArgs = @('build', '--target', 'windows', '--llvm-mingw', $mingw, '--out', $builder)
+if ($NoUi) { $buildArgs += '--no-ui' }
+python -I scripts/longshot_builder.py @buildArgs
 if ($LASTEXITCODE) { throw "longshot_builder.py build failed ($LASTEXITCODE)" }
 if (-not (Test-Path $builder)) { throw "no $builder after longshot_builder.py build" }
 
