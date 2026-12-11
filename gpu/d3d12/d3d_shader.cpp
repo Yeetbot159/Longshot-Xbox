@@ -386,9 +386,11 @@ const Shader::Profile& profile() {
         q.support_storage_image_array_nonuniform_indexing = true;
         q.support_uniform_texel_buffer_array_nonuniform_indexing = true;
         q.support_storage_texel_buffer_array_nonuniform_indexing = true;
-        // (the guest's 32-lane warps as the host's: docs/d3d12.md section 3.4 is the 16-lane path, after M2)
-        q.warp_size_potentially_larger_than_guest = false;
-        q.max_subgroup_size = 32;
+        // (the guest's warps are 32 lanes. An adapter whose wave range can go wider has the shader lowered as partitioned
+        // guest warps (Eden's warp abstraction: WarpExtract, HostThreadId, the ballots), so both a fixed 32-lane wave and a
+        // 32-to-64 range are correct; a range that can go narrower is refused at startup, d3d_draw.cpp)
+        q.warp_size_potentially_larger_than_guest = dev.caps.wave_max > 32;
+        q.max_subgroup_size = dev.caps.wave_max > 32 ? dev.caps.wave_max : 32;
         q.lower_left_origin_mode = false;
         q.need_declared_frag_colors = false;
         q.has_broken_spirv_fragment_shuffle = false;
@@ -2257,10 +2259,12 @@ uint64_t translator_stamp() {
     using namespace Shader::Backend::SPIRV;
     const uint64_t words[] = {
         LONGSHOT_D3D12_SHADER_STAMP, m.version, m.file,
-        // (what the translator is told of the GPU: profile, host_info, the shader model to_dxil lets Mesa use)
+        // (what the translator is told of the GPU: profile, host_info, the shader model to_dxil lets Mesa use, and the
+        //  wave range the profile's partitioned lowering is chosen by)
         dev.vendor, (uint64_t)dev.caps.shader_model_minor,
         (uint64_t)dev.caps.vp_rt_index_any | (uint64_t)dev.caps.int64_atomics << 1 | (uint64_t)dev.caps.fp64 << 2 |
-            (uint64_t)dev.caps.fp16 << 3 | (uint64_t)dev.caps.int64 << 4,
+            (uint64_t)dev.caps.fp16 << 3 | (uint64_t)dev.caps.int64 << 4 | (uint64_t)dev.caps.wave_min << 5 |
+            (uint64_t)dev.caps.wave_max << 13,
         // (and of the environment: the depth mode, translator_init's settings)
         (uint64_t)(host->depth_minus_w() != 0),
         (uint64_t)frag_nan_guard | (uint64_t)position_invariant << 1 | (uint64_t)fetch_bounds << 2 |
