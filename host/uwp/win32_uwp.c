@@ -198,6 +198,12 @@ HWND WINAPI GetDesktopWindow(void) { return NULL; }
 HWND WINAPI GetForegroundWindow(void) { return NULL; }
 BOOL WINAPI AllowSetForegroundWindow(DWORD pid) { (void)pid; return FALSE; }
 HWND WINAPI WindowFromPoint(POINT p) { (void)p; return NULL; }
+/* (the Rust std's canonicalize asks a volume for its DOS name; nothing in the package names one) */
+DWORD WINAPI QueryDosDeviceW(LPCWSTR device, LPWSTR target, DWORD max) {
+    (void)device, (void)target, (void)max;
+    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+    return 0;
+}
 
 BOOL WINAPI GetClientRect(HWND w, LPRECT r) {
     (void)w;
