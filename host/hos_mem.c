@@ -717,9 +717,8 @@ HLE(_ZN2nn2os15FreeMemoryPagesEmm) {
             /* (refused: a Direct3D 12 heap opened in place holds the pages, and MEM_DECOMMIT under it is refused,
                docs/d3d12.md section 5. Left so, the pages kept the game's bytes where it reads zeros when it takes
                them again: zeroed in place and marked written, as imported pages) */
-            static int told;
-            if (told < 16) {
-                told++;
+            static LONG told;   /* (two guest threads can free disjoint ranges at once: the log line is counted atomically) */
+            if (InterlockedIncrement(&told) <= 16) {
                 hos_log("mem: FreeMemoryPages(%#llx, %#llx): the system kept the pages (error %lu): zeroed in place",
                         (unsigned long long)lo, (unsigned long long)(hi - lo), (unsigned long)GetLastError());
             }

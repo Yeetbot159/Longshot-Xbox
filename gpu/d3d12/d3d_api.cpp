@@ -90,6 +90,14 @@ int api_start(void* hwnd) {
         logf("d3d12: the window's swapchain was not made: this back end does not start");
         return 0;
     }
+    if (!draw_path_ready()) {
+        // (an adapter that passed device creation but cannot draw, or its resources: the host starts Vulkan on the same
+        // window next, as for a swapchain that failed)
+        present_stop();
+        logf("d3d12: the draws' checks did not pass (resource binding tier 3, shader model 6.6, its resources): this back "
+             "end does not start");
+        return 0;
+    }
     replay_start();
     menu_window_known();   // (Auto (this PC)'s hardware, the window's screen among it: as the Vulkan back end, at its start)
     temporal_start();   // (Intel XeSS, when asked for: its library, a context and its pipelines built meanwhile)
