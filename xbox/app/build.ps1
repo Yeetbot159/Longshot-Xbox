@@ -159,17 +159,14 @@ if ($NoTools) {
     # 4. The Rust builder, when one is given (the Build row runs it; without it the Build row can only measure)
     if ($Builder) {
         if (-not (Test-Path $Builder)) { throw "no builder at $Builder" }
-        Copy-Item $Builder (Join-Path $tools 'longshot-builder.exe')
-        # (the C++ runtime beside the builder: the Build row runs tools/longshot-builder.exe, which opens libc++.dll
-        # from its own folder, not the package root's)
-        foreach ($dll in 'libc++.dll', 'libunwind.dll') {
-            $p = Join-Path $Mingw "x86_64-w64-mingw32\bin\$dll"
-            if (-not (Test-Path $p)) { $p = Join-Path $Mingw "bin\$dll" }
-            if (Test-Path $p) {
-                [System.IO.File]::WriteAllBytes((Join-Path $tools $dll), [System.IO.File]::ReadAllBytes($p))
-            }
-        }
-        Write-Host 'bundled longshot-builder.exe (with its C++ runtime)'
+        $dstBuilder = Join-Path $tools 'longshot-builder.exe'
+        Copy-Item $Builder $dstBuilder
+        # (the builder is linked self-contained: it must not import libc++.dll or libunwind.dll, which no console has.
+        # longshot_builder.py check reads the program's own headers even with the pack appended, so a dynamic builder
+        # fails here — not on a console as 0xC0000135)
+        python -I (Join-Path $RepoRoot 'scripts\longshot_builder.py') check $dstBuilder
+        if ($LASTEXITCODE) { throw "the builder is not self-contained (it imports a C++ runtime DLL a console lacks)" }
+        Write-Host 'bundled longshot-builder.exe (self-contained: no C++ runtime DLL beside it)'
     } else {
         Write-Warning 'no -Builder given: this package has no longshot-builder.exe, so its Build row can only measure this console'
     }

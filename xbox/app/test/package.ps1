@@ -10,6 +10,7 @@ param(
     [string]$Version = ''
 )
 $ErrorActionPreference = 'Stop'
+$RepoRoot = Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent
 if (-not (Test-Path $Msix)) { throw "no package at $Msix" }
 if (-not $D3D12 -and -not $Vulkan) { throw 'say which renderer the package was built for (-D3D12, -Vulkan, or both)' }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -24,7 +25,7 @@ try {
 $required = @('appxmanifest.xml', 'longshot.exe', 'longshot_tls.dll', 'libc++.dll', 'libunwind.dll')
 if (-not $NoTools) {
     # (the on-console build the Build row runs: a standalone CPython, llvm-mingw, and the sources it compiles)
-    $required += 'tools/python/python.exe', 'tools/llvm-mingw/bin/clang++.exe', 'tools/host/hos.h'
+    $required += 'tools/python/python.exe', 'tools/llvm-mingw/bin/clang++.exe', 'tools/host/hos.h', 'tools/longshot-builder.exe'
 }
 if ($D3D12) {
     # (the renderer, Mesa's SPIR-V to DXIL compiler it loads, its licence, and Windows' DXIL signer)
@@ -37,6 +38,27 @@ if ($Vulkan) {
 $missing = @($required | Where-Object { -not $entries.ContainsKey($_) })
 if ($missing.Count) {
     throw "the package lacks $($missing -join ', ')"
+}
+# (the Build row runs tools/longshot-builder.exe as a Win32 process on the console: it must be self-contained, not
+# importing libc++.dll or libunwind.dll, which the console has nowhere to find. longshot_builder.py check reads the
+# program's own headers even with the pack appended, so a dynamic builder fails here instead of as 0xC0000135)
+if (-not $NoTools) {
+    $builderName = 'tools/longshot-builder.exe'
+    $tmp = Join-Path ([System.IO.Path]::GetTempPath()) 'longshot-builder-check.exe'
+    try {
+        $z = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $Msix))
+        try {
+            $builderEntry = $z.Entries | Where-Object { [System.Uri]::UnescapeDataString($_.FullName).ToLower() -eq $builderName } | Select-Object -First 1
+            if (-not $builderEntry) { throw "the package has no $builderName" }
+            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($builderEntry, $tmp, $true)
+        } finally {
+            $z.Dispose()
+        }
+        python -I (Join-Path $RepoRoot 'scripts\longshot_builder.py') check $tmp
+        if ($LASTEXITCODE) { throw 'the package builder is not self-contained (it imports a C++ runtime DLL a console lacks)' }
+    } finally {
+        Remove-Item $tmp -ErrorAction SilentlyContinue
+    }
 }
 # (the manifest's identity and entry: the names the console installs to, and the YeetShot name a player sees)
 $manifest = $null

@@ -61,22 +61,9 @@ if (-not (Test-Path $path)) { throw "no $path" }
 [System.IO.File]::AppendAllText($env:GITHUB_ENV, "BUILDER=$path`n", [System.Text.UTF8Encoding]::new($false))
 Write-Host "the release builder: $((Get-Item $path).Length) bytes"
 
-# (the canonical build is static, so a release needs no DLLs; copy them only if the builder still imports one, so the
-# release keeps working either way)
-$dumpbin = Get-ChildItem 'C:\Program Files (x86)\Microsoft Visual Studio' -Recurse -Filter 'dumpbin.exe' -ErrorAction SilentlyContinue |
-    Select-Object -First 1 -ExpandProperty FullName
-if ($dumpbin) {
-    $deps = & $dumpbin /dependents $path 2>&1
-    if ($deps -match 'libc\+\+\.dll|libunwind\.dll') {
-        Write-Warning 'the builder still imports a C++ runtime DLL; shipping it beside the program'
-        foreach ($dll in 'libc++.dll', 'libunwind.dll') {
-            $p = Join-Path $mingw "x86_64-w64-mingw32\bin\$dll"
-            if (-not (Test-Path $p)) { $p = Join-Path $mingw "bin\$dll" }
-            if (Test-Path $p) {
-                [System.IO.File]::WriteAllBytes((Join-Path $env:GITHUB_WORKSPACE "$out\$dll"), [System.IO.File]::ReadAllBytes($p))
-            }
-        }
-    } else {
-        Write-Host 'the builder is static: no C++ runtime DLL beside it'
-    }
-}
+# (a self-contained builder: the static link leaves no C++ runtime DLL import, which neither a player's PC nor a
+# console has. longshot_builder.py check reads the program's own headers even with the pack appended, so a dynamic
+# builder fails the release here instead of shipping one a console cannot start)
+python -I scripts/longshot_builder.py check $path
+if ($LASTEXITCODE) { throw "the release builder is not self-contained (it imports a C++ runtime DLL)" }
+Write-Host 'the builder is self-contained: no C++ runtime DLL beside it'
