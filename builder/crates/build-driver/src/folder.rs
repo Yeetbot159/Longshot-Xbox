@@ -86,6 +86,10 @@ pub fn check_places(out: &Path, work: &Path, builder: &[(&str, &Path)], game: &G
         for t in &theirs {
             let clash = match game {
                 GameSource::Nup(_) => compared(t).starts_with(compared(ours)),
+                // (the launcher's game folder is the dump's own folder: its romfs and exefs sit inside it and are
+                // hard-linked or read, never written over, so only a game folder inside the dump is refused; the work
+                // folder may not touch the dump either way round)
+                GameSource::Folder { .. } if what == "game folder" => within(ours, t),
                 GameSource::Folder { .. } => overlap(ours, t),
             };
             if clash {
