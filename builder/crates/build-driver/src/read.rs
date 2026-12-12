@@ -195,11 +195,13 @@ impl GameFiles for ReadStage {
                     fsx::remove_file(&staging.join(f))?;
                 }
                 // (a romfs folder already in the game folder that the builder did not make is the player's own: the
-                // links would write over its files, and the note would then take the whole folder for the builder's)
+                // links would write over its files, and the note would then take the whole folder for the builder's.
+                // The launcher's game folder is the dump's folder, though, so its romfs is the very one being built,
+                // hard-linked here and never written over: that one is not refused)
                 let dir = out.join("romfs");
                 let there = dir.symlink_metadata().is_ok();
                 let empty = std::fs::read_dir(&dir).is_ok_and(|mut e| e.next().is_none()) && !dir.is_symlink();
-                if there && !empty && !crate::folder::romfs_made_here(out) {
+                if there && !empty && !crate::folder::romfs_made_here(out) && !fsx::same_file(from, &dir) {
                     return Err(Error::player(
                         "romfs_folder_theirs",
                         format!(
