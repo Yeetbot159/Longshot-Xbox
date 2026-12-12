@@ -1257,6 +1257,9 @@ fn links(
             for f in ["SDL2.dll", "SDL3.dll"] {
                 beside(&sdl.join(f), &l.out.join(f))?;
             }
+            // (the pre-built Direct3D 12 back end, carried in the pack (gpu/d3d12/build.py): the Windows game build
+            // makes the game alone, so the renderer is placed beside it here, not compiled)
+            beside(&o.root.join("longshot_d3d12.dll"), &l.out.join("longshot_d3d12.dll"))?;
         }
         game = Some(exe);
         }
